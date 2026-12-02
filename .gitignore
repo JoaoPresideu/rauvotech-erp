@@ -1,0 +1,21 @@
+# Ambiente virtual
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Credenciais e informações sensíveis
+.streamlit/secrets.toml
+.env
+.env.*
+!.env.example
+
+# Configurações locais
+.vscode/
+
+# Sistema operacional
+Thumbs.db
+.DS_Store
