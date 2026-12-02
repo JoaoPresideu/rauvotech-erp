@@ -1,5 +1,8 @@
 import streamlit as st
 
+from database.usuarios import ConsultaUsuarioErro
+from services.autorizacao import UsuarioAutorizado, autorizar_usuario
+
 
 st.set_page_config(
     page_title="RauvoTech ERP",
@@ -30,8 +33,69 @@ def criar_pagina_modulo(titulo, icone, caminho):
     return st.Page(mostrar_modulo, title=titulo, icon=icone, url_path=caminho)
 
 
+def mostrar_login():
+    with st.container(width=500):
+        st.title("RauvoTech ERP")
+        st.subheader("Acesso ao sistema")
+        with st.container(border=True):
+            st.write("Entre com a conta Google cadastrada no RauvoTech ERP.")
+            if st.button("Entrar com Google", type="primary", width="stretch"):
+                try:
+                    st.login()
+                except Exception:
+                    st.error("Não foi possível iniciar o login com Google. Tente novamente.")
+        st.caption("Gestão interna de loja e assistência técnica")
+
+
+def oferecer_saida():
+    if st.button("Sair do sistema", icon=":material/logout:"):
+        st.session_state.pop("usuario_atual", None)
+        try:
+            st.logout()
+        except Exception:
+            st.error("Não foi possível encerrar a sessão. Tente novamente.")
+        st.stop()
+
+
+def exigir_acesso() -> UsuarioAutorizado:
+    st.session_state.pop("usuario_atual", None)
+    try:
+        identidade = st.user.to_dict()
+    except Exception:
+        st.error("Não foi possível verificar a sessão. Atualize a página e tente novamente.")
+        st.stop()
+
+    if identidade.get("is_logged_in") is not True:
+        mostrar_login()
+        st.stop()
+
+    try:
+        usuario = autorizar_usuario(identidade)
+    except ConsultaUsuarioErro:
+        st.error("Não foi possível verificar seu acesso agora. Tente novamente em instantes.")
+        oferecer_saida()
+        st.stop()
+
+    if usuario is None:
+        st.warning("Acesso não autorizado. Solicite a verificação do seu cadastro à administração.")
+        oferecer_saida()
+        st.stop()
+
+    return usuario
+
+
+usuario = exigir_acesso()
+st.session_state["usuario_atual"] = usuario
+
 with st.sidebar:
     st.header("RauvoTech ERP")
+    st.text(usuario.nome)
+    st.caption({
+        "administrador": "Administrador",
+        "gestor": "Gestor",
+        "funcionario": "Funcionário",
+    }[usuario.perfil])
+    oferecer_saida()
 
 pagina = st.navigation(
     [

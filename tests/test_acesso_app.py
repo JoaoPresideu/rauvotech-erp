@@ -1,0 +1,84 @@
+import runpy
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from database.usuarios import ConsultaUsuarioErro
+from services.autorizacao import UsuarioAutorizado
+
+
+class ExecucaoInterrompida(BaseException):
+    pass
+
+
+class TestAcessoApp(unittest.TestCase):
+    def setUp(self):
+        self.st = MagicMock()
+        self.st.stop.side_effect = ExecucaoInterrompida
+        self.st.session_state = {"usuario_atual": object()}
+        self.st.user.to_dict.return_value = {"is_logged_in": True}
+        self.st.button.return_value = False
+        self.autorizar = self.enterContext(patch("services.autorizacao.autorizar_usuario"))
+        self.enterContext(patch.dict(sys.modules, {"streamlit": self.st}))
+
+    def executar_app(self):
+        runpy.run_path(str(Path(__file__).resolve().parents[1] / "app.py"))
+
+    def verificar_bloqueio(self):
+        with self.assertRaises(ExecucaoInterrompida):
+            self.executar_app()
+        self.st.navigation.assert_not_called()
+        self.assertNotIn("usuario_atual", self.st.session_state)
+
+    def test_visitante_so_pode_iniciar_login(self):
+        self.st.user.to_dict.return_value = {"is_logged_in": False}
+        self.st.button.return_value = True
+        self.verificar_bloqueio()
+        self.st.login.assert_called_once_with()
+        self.autorizar.assert_not_called()
+
+    def test_erro_ao_iniciar_login_exibe_mensagem_generica(self):
+        self.st.user.to_dict.return_value = {"is_logged_in": False}
+        self.st.button.return_value = True
+        self.st.login.side_effect = ValueError("detalhe interno")
+        self.verificar_bloqueio()
+        self.st.error.assert_called_once()
+        self.assertNotIn("detalhe interno", self.st.error.call_args.args[0])
+
+    def test_falha_na_leitura_da_sessao_bloqueia_navegacao(self):
+        self.st.user.to_dict.side_effect = ValueError("detalhe interno")
+        self.verificar_bloqueio()
+        self.st.error.assert_called_once()
+        self.autorizar.assert_not_called()
+
+    def test_usuario_sem_autorizacao_nao_acessa_navegacao(self):
+        self.autorizar.return_value = None
+        self.verificar_bloqueio()
+        self.st.warning.assert_called_once()
+
+    def test_falha_na_consulta_bloqueia_navegacao(self):
+        self.autorizar.side_effect = ConsultaUsuarioErro("detalhe interno")
+        self.verificar_bloqueio()
+        self.st.error.assert_called_once()
+        self.assertNotIn("detalhe interno", self.st.error.call_args.args[0])
+
+    def test_usuario_autorizado_acessa_rotas_e_tem_identidade_exibida(self):
+        usuario = UsuarioAutorizado(42, "Nome de teste", "gestor")
+        self.autorizar.return_value = usuario
+        self.executar_app()
+        self.assertIs(self.st.session_state["usuario_atual"], usuario)
+        self.st.text.assert_called_once_with(usuario.nome)
+        self.st.caption.assert_called_once_with("Gestor")
+        caminhos = [chamada.kwargs.get("url_path") for chamada in self.st.Page.call_args_list]
+        self.assertEqual(
+            caminhos,
+            [None, "cadastros", "compras", "vendas", "estoque", "ordens-de-servico", "financeiro"],
+        )
+        self.st.navigation.return_value.run.assert_called_once_with()
+
+    def test_saida_remove_usuario_e_interrompe_execucao(self):
+        self.autorizar.return_value = UsuarioAutorizado(42, "Nome de teste", "gestor")
+        self.st.button.return_value = True
+        self.verificar_bloqueio()
+        self.st.logout.assert_called_once_with()
