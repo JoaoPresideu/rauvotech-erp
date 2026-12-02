@@ -87,7 +87,8 @@ O arquivo [`database/permissions.sql`](../database/permissions.sql) define, em u
 | --- | --- |
 | Banco `postgres` | `CONNECT` |
 | Esquema `rauvotech` e domínio `rauvotech.valor_monetario` | `USAGE` |
-| Tabelas existentes no esquema | `SELECT`, `INSERT` e `UPDATE` |
+| Tabelas existentes no esquema, exceto `movimentacoes_estoque` | `SELECT`, `INSERT` e `UPDATE` |
+| `movimentacoes_estoque` | `SELECT` e `INSERT` |
 | `clientes`, `fornecedores`, `categorias`, `produtos` e `servicos` | `DELETE`, sujeito às chaves estrangeiras |
 | Sequências existentes no esquema | `USAGE` e `SELECT` |
 
@@ -129,3 +130,38 @@ A página `Cadastros` oferece formulários e listas paginadas de clientes, forne
 - O esquema registra situação e datas dos cadastros. Se houver requisito futuro de auditar o responsável por cada edição ou recuperar valores anteriores, será necessária uma trilha de auditoria específica.
 
 Execute `python -m unittest discover -s tests -v` para testar os formulários, permissões, validações e consultas sem acesso ao Supabase.
+
+## Módulo de estoque
+
+`modules/estoque.py` apresenta saldos, histórico, ajustes manuais e inventário. `services/estoque.py` verifica permissões e aplica as regras de movimentação. `database/estoque.py` executa as consultas e os `INSERT`s parametrizados. Administrador, gestor e funcionário podem consultar. Administrador e gestor também podem registrar ajustes, conferir inventário e estornar ajustes. O responsável vem do `id` da identidade autorizada.
+
+O saldo por produto ou por localização soma `entrada` e `ajuste_entrada` e subtrai `saida` e `ajuste_saida`, incluindo os estornos com seu sinal inverso. A comparação com o estoque mínimo usa o saldo total do produto. Produtos sem movimentação aparecem com saldo zero. A busca abrange nome, SKU e categoria. Produtos inativos podem ser consultados, inclusive no histórico, e aceitam estorno de movimentos anteriores. O histórico apresenta os IDs de origem, o responsável e as datas de ocorrência e registro com seu deslocamento de fuso horário.
+
+- Ajustes manuais exigem código de localização, quantidade inteira positiva e justificativa. Somente operações comerciais vinculadas a um item podem gerar `entrada` ou `saida`. O módulo de estoque não cria documentos comerciais ou lançamentos financeiros.
+- O inventário compara a contagem com o saldo da posição. A quantidade de movimentos da posição identifica a versão consultada. Se a versão mudar, o operador precisa atualizar a consulta e refazer a conferência. Uma diferença gera um ajuste com `quantidade_contada`. Uma contagem igual ao saldo confirma a posição na interface. O modelo exige movimento de quantidade positiva e não guarda essa conferência sem diferença.
+- O estorno é integral e gera uma nova linha com `estorno_de_id`, motivo e sentido inverso, no mesmo produto e local. O histórico original permanece disponível. Um ajuste só pode ser estornado uma vez. Estornos comerciais são de responsabilidade da operação de origem.
+- A localização é um código de texto normalizado em maiúsculas, sem espaços nas extremidades. Códigos existentes aparecem no seletor. Um novo código passa a constar após seu primeiro movimento. O esquema não tem catálogo de locais, portanto códigos digitados devem corresponder à localização física pretendida.
+
+### Concorrência e integrações comerciais
+
+A transação usa `READ COMMITTED`. O serviço obtém `FOR NO KEY UPDATE` na linha do produto e, em uma instrução posterior, recalcula o saldo do local com um snapshot novo. A gravação só prossegue se a posição resultante for não negativa. O bloqueio dura até o commit ou rollback e serializa gravações do mesmo produto em qualquer localização. Os estornos verificam novamente se há estorno prévio após obter o bloqueio. Os fluxos próprios do módulo usam `database.connection.transaction()`.
+
+Compras, vendas e ordens de serviço devem chamar `services.estoque.registrar_movimento_comercial(conexao, usuario, origem, item_id, produto_id, localizacao, quantidade)` passando a conexão da operação. Para estornos, use `estornar_movimento_comercial(conexao, usuario, movimento_id, motivo)` na mesma transação. Se a operação tocar vários produtos, chame `bloquear_produtos(conexao, ids)` com todos os IDs antes de gravar qualquer movimento. O bloqueio segue ordem crescente de ID. Propague falhas para que o contexto de transação reverta cabeçalho, itens e movimentos juntos. Os chamadores ainda devem validar a situação do documento, o vínculo de cada item ou estorno e os limites de recebimento e baixa.
+
+A proteção do saldo pressupõe que todas as gravações sigam esse protocolo. O privilégio de `INSERT` permite que gravações SQL diretas contornem a verificação de saldo e o bloqueio do serviço. Os módulos devem usar o serviço de estoque. Em caso de falha de comunicação após uma gravação, confira o histórico antes de repetir a solicitação. O esquema atual não fornece chave de idempotência para ajustes manuais. Os campos de data continuam em `TIMESTAMPTZ`. O PostgreSQL mantém o instante em UTC e a sessão determina o fuso usado na apresentação.
+
+Para aplicar a restrição de escrita em instalações existentes, execute manualmente [estoque_permissoes.sql](../database/estoque_permissoes.sql) com o papel que administra os privilégios da tabela. O script afeta somente as concessões de `movimentacoes_estoque` para `rauvotech_app` e aborta se detectar privilégios de mutação residuais ou propriedade acessível por outro papel. Nesse caso, examine a origem do acesso antes de revogá-lo. Use [estoque_verificar_permissoes.sql](../database/estoque_verificar_permissoes.sql) para conferir os privilégios efetivos, inclusive `UPDATE` por coluna, e o acesso necessário ao bloqueio de produtos.
+
+Para rastrear também conferências de inventário sem diferença, seria necessária uma entidade própria para registrar produto, localização, quantidade contada, responsável e instante. A tabela atual continua sendo o histórico das variações de saldo.
+
+### Teste explícito de integração no Windows
+
+Execute a partir da raiz do repositório em um PowerShell com binários locais do PostgreSQL 17 ou superior. Ajuste a versão no caminho se a instalação local estiver em outro diretório.
+
+```powershell
+.\.venv\Scripts\python.exe -m tests.integration.estoque_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\17\bin'
+```
+
+O teste cria um cluster novo em uma pasta temporária, com porta dinâmica restrita a `127.0.0.1` e autenticação `trust` somente para esse cluster local. Ele recusa configurações `PG*` no ambiente, não recebe DSN e verifica o diretório de dados de cada conexão antes de executar SQL. Use uma máquina local controlada. O script encerra o servidor e remove apenas a pasta descartável. Se o encerramento falhar, a pasta é preservada. O teste fica fora do `unittest discover`.
+
+O cenário inicializa 10 unidades em uma localização de um produto de teste. Duas conexões independentes registram saídas de 7 unidades. O teste confirma que a segunda ficou bloqueada enquanto a primeira mantinha a transação aberta. Após o commit, a segunda deve receber erro de saldo, deixando 3 unidades e apenas uma saída no histórico. O script também confirma que `UPDATE`, `DELETE` e `TRUNCATE` são negados ao papel da aplicação após cada roteiro de permissões.
