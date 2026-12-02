@@ -48,6 +48,8 @@ indicadores gerenciais e documentação analítica.
 ## Situação atual
 
 Projeto em desenvolvimento incremental.
-Ambiente configurado, interface inicial e controle de acesso implementados.
+Ambiente configurado, interface inicial, controle de acesso e módulo de cadastros implementados.
 
 [Documentação técnica de autenticação e controle de acesso](docs/autenticacao.md)
+
+[Documentação técnica do módulo de cadastros](docs/modelo_dados.md#módulo-de-cadastros)

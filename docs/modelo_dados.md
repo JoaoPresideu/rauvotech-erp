@@ -95,7 +95,7 @@ As restrições de `PUBLIC`, `anon` e `authenticated` estabelecidas pelo esquema
 
 A exclusão direta de usuários e registros transacionais fica fora das permissões da aplicação. Cadastros referenciados podem ser inativados. Os módulos registram correções de movimentações por estorno para preservar o histórico.
 
-Os perfis `administrador`, `gestor` e `funcionario` representam permissões da aplicação. Na integração futura com Google, o vínculo do `sub` deve ocorrer após verificar a identidade e a autorização do usuário cadastrado. Cada operação deve verificar o perfil e o estado ativo.
+Os perfis `administrador`, `gestor` e `funcionario` representam permissões da aplicação. O fluxo de entrada valida o cadastro ativo e fornece a identidade autorizada aos módulos. [Documentação da autenticação](autenticacao.md)
 
 ## Camada Python
 
@@ -110,3 +110,22 @@ with transaction() as conexao:
         (produto_id,),
     ).fetchone()
 ```
+
+## Módulo de cadastros
+
+A página `Cadastros` oferece formulários e listas paginadas de clientes, fornecedores, categorias, produtos e serviços. A busca por texto ignora maiúsculas e minúsculas e o filtro de situação separa ativos e inativos. Em cada página, é possível selecionar um registro e consultar suas datas. Novos vínculos de produtos exigem categoria ativa, verificada na mesma transação com bloqueio compartilhado. A edição de um produto pode manter a categoria inativa já vinculada.
+
+| Operação | Funcionário | Gestor | Administrador |
+| --- | --- | --- | --- |
+| Consultar, pesquisar e selecionar | Sim | Sim | Sim |
+| Criar, editar, inativar e reativar | — | Sim | Sim |
+| Excluir definitivamente após confirmação | — | — | Sim |
+
+- `modules/cadastros.py` contém a página Streamlit. `services/cadastros.py` verifica permissões com a identidade autorizada entregue por `app.py`, valida os dados e traduz erros do banco. `database/cadastros.py` usa `transaction()` e parâmetros do Psycopg para os valores, com tabelas e colunas limitadas ao catálogo do módulo.
+- Documentos opcionais seguem o formato do esquema, com pontuação removida e letras em maiúsculas. A aplicação verifica o formato, sem consultar cadastros externos nem calcular dígitos verificadores. E-mail e telefone são opcionais. Valores monetários entram como `Decimal`, com até duas casas decimais. O estoque mínimo é um parâmetro de reposição.
+- Os formulários de alteração usam `atualizado_em` como versão. O `UPDATE` ou `DELETE` exige a versão exibida e informa conflito quando uma alteração concorrente ocorre durante a operação. Quando o rerun já encontra uma versão mais nova, o Streamlit recria o formulário com os valores atuais. O PostgreSQL gera as datas iniciais e `criado_em` é preservado.
+- A exclusão definitiva exige confirmação e é bloqueada pelas chaves estrangeiras `ON DELETE RESTRICT` quando houver vínculos. A inativação mantém a linha e suas referências, inclusive para relatórios históricos. Cadastros inativos continuam sujeitos às restrições de unicidade.
+- Os próximos módulos devem usar os IDs de cadastro, oferecer registros ativos nas seleções para novas operações e aceitar referências inativas ao consultar o histórico. Preço de cadastro é referência. Preço e custo praticados pertencem aos itens de cada operação. O saldo de estoque depende de `movimentacoes_estoque`; o cadastro grava somente o estoque mínimo.
+- O esquema registra situação e datas dos cadastros. Se houver requisito futuro de auditar o responsável por cada edição ou recuperar valores anteriores, será necessária uma trilha de auditoria específica.
+
+Execute `python -m unittest discover -s tests -v` para testar os formulários, permissões, validações e consultas sem acesso ao Supabase.

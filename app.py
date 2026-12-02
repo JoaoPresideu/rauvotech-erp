@@ -1,6 +1,7 @@
 import streamlit as st
 
 from database.usuarios import ConsultaUsuarioErro
+from modules.cadastros import mostrar_cadastros
 from services.autorizacao import UsuarioAutorizado, autorizar_usuario
 
 
@@ -87,6 +88,11 @@ def exigir_acesso() -> UsuarioAutorizado:
 usuario = exigir_acesso()
 st.session_state["usuario_atual"] = usuario
 
+
+def mostrar_pagina_cadastros():
+    mostrar_cadastros(usuario)
+
+
 with st.sidebar:
     st.header("RauvoTech ERP")
     st.text(usuario.nome)
@@ -100,7 +106,7 @@ with st.sidebar:
 pagina = st.navigation(
     [
         st.Page(mostrar_inicio, title="Início", icon=":material/home:", default=True),
-        criar_pagina_modulo("Cadastros", ":material/badge:", "cadastros"),
+        st.Page(mostrar_pagina_cadastros, title="Cadastros", icon=":material/badge:", url_path="cadastros"),
         criar_pagina_modulo("Compras", ":material/shopping_cart:", "compras"),
         criar_pagina_modulo("Vendas", ":material/point_of_sale:", "vendas"),
         criar_pagina_modulo("Estoque", ":material/inventory_2:", "estoque"),
