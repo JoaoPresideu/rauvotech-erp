@@ -81,7 +81,19 @@ O BI pode usar as datas de faturamento, competência, vencimento e ocorrência, 
 
 ## Acesso ao banco
 
-O esquema retira privilégios de `PUBLIC` e retira os privilégios diretos dos papéis `anon` e `authenticated` quando presentes. A aplicação usará uma conta PostgreSQL dedicada sem propriedade dos objetos. O provisionamento dessa conta deverá conceder `USAGE` no esquema e somente as permissões necessárias em tabelas e sequências. A conta operacional deve poder inserir e consultar movimentos, enquanto correções serão lançadas como estornos. As exclusões ficam restritas aos cadastros, sujeitas às chaves estrangeiras.
+O arquivo [`database/permissions.sql`](../database/permissions.sql) define, em uma transação, os privilégios diretos da conta dedicada `rauvotech_app`. O papel e os objetos do esquema já existem. O script substitui as concessões diretas nos objetos abrangidos pelas seguintes permissões.
+
+| Objeto | Privilégios de `rauvotech_app` |
+| --- | --- |
+| Banco `postgres` | `CONNECT` |
+| Esquema `rauvotech` e domínio `rauvotech.valor_monetario` | `USAGE` |
+| Tabelas existentes no esquema | `SELECT`, `INSERT` e `UPDATE` |
+| `clientes`, `fornecedores`, `categorias`, `produtos` e `servicos` | `DELETE`, sujeito às chaves estrangeiras |
+| Sequências existentes no esquema | `USAGE` e `SELECT` |
+
+As restrições de `PUBLIC`, `anon` e `authenticated` estabelecidas pelo esquema continuam em vigor. A conta da aplicação opera sem propriedade dos objetos, sem atributos administrativos e sem associação a papéis que ampliem o acesso previsto. O script atua sobre concessões diretas e cobre as tabelas e sequências existentes no momento da execução.
+
+A exclusão direta de usuários e registros transacionais fica fora das permissões da aplicação. Cadastros referenciados podem ser inativados. Os módulos registram correções de movimentações por estorno para preservar o histórico.
 
 Os perfis `administrador`, `gestor` e `funcionario` representam permissões da aplicação. Na integração futura com Google, o vínculo do `sub` deve ocorrer após verificar a identidade e a autorização do usuário cadastrado. Cada operação deve verificar o perfil e o estado ativo.
 
