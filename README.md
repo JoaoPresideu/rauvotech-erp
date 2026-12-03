@@ -48,10 +48,44 @@ indicadores gerenciais e documentação analítica.
 ## Situação atual
 
 Projeto em desenvolvimento incremental.
-Ambiente configurado, controle de acesso e módulos de cadastros e estoque implementados.
+Ambiente configurado, com controle de acesso e módulos de Cadastros, Estoque e Compras implementados.
 
 [Documentação técnica de autenticação e controle de acesso](docs/autenticacao.md)
 
 [Documentação técnica do módulo de cadastros](docs/modelo_dados.md#módulo-de-cadastros)
 
 [Documentação técnica do módulo de estoque](docs/modelo_dados.md#módulo-de-estoque)
+
+## Compras
+
+Em **Compras**, pesquise pelo ID, fornecedor ou documento, filtre por situação e data de criação e selecione um pedido para consultar itens, responsáveis, entradas, estornos e contas a pagar. Funcionários têm acesso de consulta. Gestores e administradores também podem registrar, receber e cancelar pedidos.
+
+1. Em **Nova compra**, selecione um fornecedor ativo, adicione os produtos com quantidade, custo histórico e desconto total de cada linha, confira o total e confirme o pedido. A confirmação guarda o cabeçalho e os itens em uma transação.
+2. Em **Consultar compras**, abra o pedido e clique em **Preparar operações**. Informe as quantidades da entrega para cada item e a localização comum à operação. Quando o total líquido for positivo, informe o vencimento. Cada confirmação registra as entradas e reconhece a obrigação a pagar na mesma transação. Os descontos são rateados cumulativamente em centavos. O pedido fica parcialmente recebido até completar todos os itens.
+3. Para cancelar, prepare a operação, confirme e informe a justificativa. O cancelamento integral preserva o pedido e estorna as entradas nas localizações originais. Títulos em aberto ou com liquidações integralmente estornadas são cancelados. Pagamentos ainda efetivos e saldo insuficiente bloqueiam toda a operação.
+
+A revisão de recebimento invalida formulários antigos quando o histórico muda. Compras canceladas exibem as quantidades solicitadas e o histórico de entradas e estornos, com a coluna **Pendente** oculta. Vendas deve reutilizar os serviços de Estoque. Financeiro deve bloquear e revalidar o título antes de liquidar ou estornar. Veja os [contratos e a ordem dos bloqueios](docs/modelo_dados.md#módulo-de-compras).
+
+### Aplicação manual no Supabase
+
+Em uma instalação **existente sem auditoria de Compras**, execute no SQL Editor com o papel proprietário ou administrador dos objetos, nesta ordem:
+
+1. [compras_cancelamento_proposta.sql](database/compras_cancelamento_proposta.sql) adiciona os campos e as restrições, preservando o histórico. Pule este passo se a estrutura já tiver sido instalada.
+2. [compras_permissoes.sql](database/compras_permissoes.sql) restringe apenas as concessões de Compras e Financeiro e verifica a proteção já existente de Estoque.
+3. [compras_verificar_permissoes.sql](database/compras_verificar_permissoes.sql) lista os privilégios efetivos por papel, as colunas atualizáveis, a propriedade das tabelas e os pré-requisitos dos bloqueios. Aplique a versão da aplicação após conferir os resultados.
+
+Em uma instalação **nova**, execute [schema.sql](database/schema.sql), configure o papel `rauvotech_app` conforme o projeto, execute [permissions.sql](database/permissions.sql) e rode a mesma verificação. O esquema novo já inclui auditoria obrigatória. Em instalações migradas, cancelamentos anteriores podem continuar sem responsável e motivo, pois esses dados não foram registrados. Novos cancelamentos exigem ambos.
+
+### Testes de Compras
+
+Execute na raiz do repositório em PowerShell. Indique os binários locais do PostgreSQL 17 ou superior no teste de integração.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m tests.integration.compras_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
+.\.venv\Scripts\python.exe -m tests.integration.estoque_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
+```
+
+Cada teste de integração cria e encerra seu próprio cluster local descartável, restrito a `127.0.0.1`. Compras testa banco novo e instalação anterior no mesmo cluster, incluindo migração, permissões diretas e herdadas, cancelamentos, recebimentos concorrentes e rollback. Estoque valida a proteção do histórico e o bloqueio de saídas concorrentes.
+
+Em uma instância local descartável preparada para a interface, valide com gestor e funcionário. Registre um pedido com dois produtos e confira que o estoque e os títulos só mudam no recebimento. Receba em duas ou mais etapas e confira a quantidade pendente, o saldo por localização e a soma dos títulos. Abra a mesma compra em duas sessões e confirme que uma conferência desatualizada exige recarga. Com a estrutura de auditoria nesse ambiente local, cancele um pedido sem recebimento e outro já recebido. Confira os responsáveis, motivos, estornos e títulos cancelados. Confira também a recusa quando o saldo no local for insuficiente ou houver pagamento sem estorno. Use uma identidade de funcionário para confirmar que somente a consulta está disponível.

@@ -87,8 +87,11 @@ O arquivo [`database/permissions.sql`](../database/permissions.sql) define, em u
 | --- | --- |
 | Banco `postgres` | `CONNECT` |
 | Esquema `rauvotech` e domínio `rauvotech.valor_monetario` | `USAGE` |
-| Tabelas existentes no esquema, exceto `movimentacoes_estoque` | `SELECT`, `INSERT` e `UPDATE` |
-| `movimentacoes_estoque` | `SELECT` e `INSERT` |
+| Tabelas existentes no esquema, exceto as quatro linhas seguintes | `SELECT`, `INSERT` e `UPDATE` |
+| `itens_compra` | `SELECT` e `INSERT` |
+| `compras` | `SELECT`, `INSERT` e `UPDATE` em `situacao`, `recebida_em`, `cancelada_em`, `cancelada_por` e `motivo_cancelamento` |
+| `lancamentos_financeiros` | `SELECT`, `INSERT` e `UPDATE` em `cancelado_em`, `cancelado_por` e `motivo_cancelamento` |
+| `movimentacoes_estoque` e `movimentacoes_financeiras` | `SELECT` e `INSERT` |
 | `clientes`, `fornecedores`, `categorias`, `produtos` e `servicos` | `DELETE`, sujeito às chaves estrangeiras |
 | Sequências existentes no esquema | `USAGE` e `SELECT` |
 
@@ -165,3 +168,38 @@ Execute a partir da raiz do repositório em um PowerShell com binários locais d
 O teste cria um cluster novo em uma pasta temporária, com porta dinâmica restrita a `127.0.0.1` e autenticação `trust` somente para esse cluster local. Ele recusa configurações `PG*` no ambiente, não recebe DSN e verifica o diretório de dados de cada conexão antes de executar SQL. Use uma máquina local controlada. O script encerra o servidor e remove apenas a pasta descartável. Se o encerramento falhar, a pasta é preservada. O teste fica fora do `unittest discover`.
 
 O cenário inicializa 10 unidades em uma localização de um produto de teste. Duas conexões independentes registram saídas de 7 unidades. O teste confirma que a segunda ficou bloqueada enquanto a primeira mantinha a transação aberta. Após o commit, a segunda deve receber erro de saldo, deixando 3 unidades e apenas uma saída no histórico. O script também confirma que `UPDATE`, `DELETE` e `TRUNCATE` são negados ao papel da aplicação após cada roteiro de permissões.
+
+## Módulo de Compras
+
+A página Streamlit em `modules/compras.py` recebe o `UsuarioAutorizado` de `app.py`. `services/compras.py` aplica permissões, valida dados e delimita transações. `database/compras.py` recebe a conexão do chamador e usa SQL parametrizado. Funcionários consultam. Gestores e administradores também registram, recebem e cancelam. O serviço oferece cancelamento integral como correção comercial e preserva os documentos.
+
+### Pedido e histórico
+
+O pedido começa em `pedido`, com um fornecedor e pelo menos um item ativo. A criação bloqueia o fornecedor com `FOR SHARE` e bloqueia os produtos com o serviço de Estoque, revalidando os cadastros na transação. A quantidade é um inteiro positivo e custo e desconto são monetários. O PostgreSQL calcula o total da linha. O pedido guarda o custo praticado, o desconto, a quantidade e a identidade do operador. Estoque e contas a pagar passam a refletir a compra no recebimento.
+
+A listagem usa paginação por ID decrescente. Datas de criação inicial e final são inclusivas no calendário de Fortaleza (UTC−03). O detalhe lê cabeçalho, itens, movimentos e títulos no mesmo snapshot. Fornecedores e produtos inativos seguem disponíveis para histórico. Um fornecedor inativado após a criação pode ter seus pedidos existentes recebidos. Um produto inativo impede novas entradas dos itens que o usam e continua apto ao estorno de entradas anteriores, conforme Estoque. As quantidades recebidas exibidas são líquidas de estorno. O histórico retém as entradas brutas, estornos, datas, locais, operadores e vínculos para análise.
+
+### Recebimento e reconhecimento financeiro
+
+O serviço inicia uma transação `READ COMMITTED`, bloqueia a compra com `FOR UPDATE`, lê os itens e recalcula o saldo do pedido a partir dos movimentos comerciais e seus estornos. Compara a contagem de movimentos com a revisão da conferência. O histórico de acréscimo torna a revisão monotônica. O cabeçalho bloqueado serializa alterações concorrentes e a situação é revalidada na mesma transação. Em seguida, bloqueia os produtos envolvidos em ordem crescente e usa `registrar_movimento_comercial` com origem `compra`. O mesmo recebimento usa uma localização para todos os itens informados. A conclusão preenche `recebida_em`; o recebimento parcial deixa a data nula.
+
+Para cada item, o desconto acumulado é o desconto contratado multiplicado pela quantidade recebida acumulada e dividido pela quantidade pedida. O acumulado é arredondado ao centavo com `ROUND_HALF_UP`. A operação deduz do bruto a diferença entre o acumulado anterior e o novo. Com quantidades completas, a soma dos títulos corresponde exatamente ao total líquido do pedido. O módulo exige vencimento para uma operação positiva e usa a data informada à meia-noite no calendário de Fortaleza. A competência registra o instante do recebimento. Cada operação positiva insere um `a_pagar` com `compra_id`, cuja contraparte é o fornecedor da compra. Operações de zero somente movimentam estoque. Divida operações acima de R$ 999.999.999.999,99 em recebimentos menores. Pagamentos serão registrados por liquidações no futuro Financeiro.
+
+Entradas, título e situação são atômicos. O título se vincula ao pedido. O esquema atual não tem identificador próprio de lote de recebimento que vincule diretamente suas entradas ao título correspondente. Para esse vínculo no BI, seria necessária evolução da modelagem.
+
+### Cancelamento, bloqueios e permissões
+
+A ordem para operações que cruzam módulos é **documento de origem → produtos em ordem crescente de ID → títulos em ordem crescente de ID**. Recebimentos inserem um novo título depois de bloquear os produtos. Cancelamentos bloqueiam títulos existentes com `FOR UPDATE` e, em consulta posterior, recalculam o valor efetivamente liquidado. Qualquer liquidação sem estorno bloqueia a operação, mesmo em um título previamente cancelado. Os estornos de estoque usam a conexão da compra e são integrais por movimento. A checagem de saldo ocorre por produto e localização. A falha de um estorno desfaz todos os efeitos dessa operação. Títulos elegíveis registram data, usuário e justificativa. Compras integralmente recebidas preservam a data de recebimento após o cancelamento.
+
+Em compras canceladas, o detalhe oculta a coluna de pendências. O serviço continua calculando a quantidade líquida para conferir a integridade do histórico. A quantidade solicitada, o custo e o desconto dos itens, as entradas originais e seus estornos permanecem disponíveis.
+
+### Instalação e verificação
+
+- **Instalação anterior à auditoria.** Execute manualmente no SQL Editor, com o papel administrador dos objetos, primeiro [compras_cancelamento_proposta.sql](../database/compras_cancelamento_proposta.sql), depois [compras_permissoes.sql](../database/compras_permissoes.sql) e por último [compras_verificar_permissoes.sql](../database/compras_verificar_permissoes.sql). A migração adiciona `cancelada_por` (FK para usuários) e `motivo_cancelamento`, com preenchimento conjunto e motivo não vazio. A restrição `NOT VALID` aceita cancelamentos legados sem auditoria e exige os dois campos em novas gravações. Valide-a posteriormente somente se houver dados comprovados para todos os cancelamentos legados. Se os campos estiverem ausentes, o serviço informa o pré-requisito e reverte a operação.
+- **Instalação nova.** Execute [schema.sql](../database/schema.sql) e, com o papel da aplicação configurado, [permissions.sql](../database/permissions.sql). Execute também [compras_verificar_permissoes.sql](../database/compras_verificar_permissoes.sql). A restrição de auditoria já nasce validada. A migração avulsa é exclusiva de instalações anteriores.
+- **Resultado esperado.** Para `rauvotech_app`, as cinco tabelas devem permitir leitura e inserção, com as listas de colunas atualizáveis conforme a tabela de privilégios acima. Para o papel da aplicação e seus papéis associados, `UPDATE` de tabela, `DELETE`, `TRUNCATE`, propriedade e superusuário devem aparecer como falsos. A consulta inclui acesso efetivo de `PUBLIC` e papéis associados, inclusive os que exigem `SET ROLE`. A segunda consulta deve indicar quatro bloqueios disponíveis.
+- **Concessões para bloqueio.** O PostgreSQL exige `SELECT` e privilégio de `UPDATE` em pelo menos uma coluna da tabela para `FOR UPDATE`, `FOR NO KEY UPDATE` ou `FOR SHARE`. As colunas de situação e auditoria de compras e títulos atendem ao requisito, assim como as permissões já existentes em fornecedores e produtos. O script avulso remove concessões diretas de atualização por tabela e coluna nas quatro tabelas de Compras e Financeiro, preserva a proteção de Estoque e aborta se detectar escrita proibida residual ou propriedade acessível, para revisão da origem do acesso.
+
+As restrições de SQL protegem custos, quantidades e movimentos históricos contra atualização direta pelo papel da aplicação. A consistência entre linhas e as transições nas colunas permitidas ainda dependem dos serviços e do protocolo de bloqueios. O modelo de recebimento continua com uma localização por operação e sem vínculo direto de lote entre entradas e título.
+
+Vendas deve usar os contratos de estoque e preservar os vínculos e valores históricos nos itens. Financeiro deve bloquear o título antes de calcular saldo, liquidar ou estornar, conferir seu estado após o bloqueio e rejeitar operações em títulos cancelados. Se precisar tocar o documento ou estoque, deve respeitar a ordem global de bloqueios. A contraparte de um título de compra deve vir do fornecedor do documento. Os testes unitários e o comando explícito para integração local estão no [README](../README.md#testes-de-compras).

@@ -82,9 +82,19 @@ CREATE TABLE rauvotech.compras (
     criada_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     recebida_em TIMESTAMPTZ CHECK (recebida_em >= criada_em),
     cancelada_em TIMESTAMPTZ CHECK (cancelada_em >= coalesce(recebida_em, criada_em)),
+    cancelada_por BIGINT REFERENCES rauvotech.usuarios ON DELETE RESTRICT,
+    motivo_cancelamento TEXT,
     CHECK (situacao <> 'recebida' OR recebida_em IS NOT NULL),
     CHECK (situacao IN ('recebida', 'cancelada') OR recebida_em IS NULL),
-    CHECK ((situacao = 'cancelada') = (cancelada_em IS NOT NULL))
+    CHECK ((situacao = 'cancelada') = (cancelada_em IS NOT NULL)),
+    CONSTRAINT compras_auditoria_cancelamento CHECK (
+        (cancelada_por IS NULL AND motivo_cancelamento IS NULL)
+        OR (situacao = 'cancelada' AND cancelada_por IS NOT NULL
+            AND motivo_cancelamento IS NOT NULL AND motivo_cancelamento ~ '[^[:space:]]')
+    ),
+    CONSTRAINT compras_cancelamento_auditado CHECK (
+        situacao <> 'cancelada' OR (cancelada_por IS NOT NULL AND motivo_cancelamento IS NOT NULL)
+    )
 );
 
 CREATE TABLE rauvotech.itens_compra (

@@ -125,8 +125,8 @@ def testar(conectar):
     print("Aprovado: privilégios verificados, segunda saída bloqueada e rejeitada, saldo final 3.")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(executar_cenario=testar, descricao=__doc__):
+    parser = argparse.ArgumentParser(description=descricao)
     parser.add_argument("--pg-bin", required=True, type=Path, help="Pasta bin de uma instalação local de PostgreSQL 17 ou superior.")
     args = parser.parse_args()
     exigir(not any(chave.upper().startswith("PG") for chave in os.environ),
@@ -139,8 +139,8 @@ def main():
     dados = pasta / "dados"
     passfile = pasta / "vazio"
 
-    def conectar(*, aplicacao=False):
-        conexao = psycopg.connect(host="127.0.0.1", hostaddr="127.0.0.1", port=porta, dbname="postgres",
+    def conectar(*, aplicacao=False, banco="postgres"):
+        conexao = psycopg.connect(host="127.0.0.1", hostaddr="127.0.0.1", port=porta, dbname=banco,
                                   user="postgres", passfile=str(passfile), sslmode="disable", gssencmode="disable",
                                   connect_timeout=5, autocommit=True)
         try:
@@ -162,7 +162,7 @@ def main():
         subprocess.run([initdb, "-D", dados, "-U", "postgres", "--auth=trust", "--encoding=UTF8", "--no-locale"], check=True)
         subprocess.run([pg_ctl, "-D", dados, "-l", pasta / "postgres.log", "-o", f"-h 127.0.0.1 -p {porta}",
                         "-w", "-t", "20", "start"], check=True)
-        testar(conectar)
+        executar_cenario(conectar)
     finally:
         if (dados / "postmaster.pid").exists():
             subprocess.run([pg_ctl, "-D", dados, "-w", "-t", "20", "-m", "fast", "stop"], check=True)
