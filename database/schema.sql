@@ -117,13 +117,26 @@ CREATE TABLE rauvotech.vendas (
     referencia_faturamento TEXT,
     criada_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     pedido_em TIMESTAMPTZ CHECK (pedido_em >= criada_em),
-    faturada_em TIMESTAMPTZ CHECK (pedido_em IS NOT NULL AND faturada_em >= pedido_em),
+    faturada_em TIMESTAMPTZ,
     cancelada_em TIMESTAMPTZ CHECK (cancelada_em >= coalesce(faturada_em, pedido_em, criada_em)),
+    cancelada_por BIGINT REFERENCES rauvotech.usuarios ON DELETE RESTRICT,
+    motivo_cancelamento TEXT,
     CHECK (situacao NOT IN ('pedido', 'faturada') OR pedido_em IS NOT NULL),
     CHECK (situacao <> 'orcamento' OR pedido_em IS NULL),
     CHECK (situacao <> 'faturada' OR faturada_em IS NOT NULL),
     CHECK (situacao IN ('faturada', 'cancelada') OR faturada_em IS NULL),
-    CHECK ((situacao = 'cancelada') = (cancelada_em IS NOT NULL))
+    CHECK ((situacao = 'cancelada') = (cancelada_em IS NOT NULL)),
+    CONSTRAINT vendas_faturamento_cronologia CHECK (
+        faturada_em IS NULL OR (pedido_em IS NOT NULL AND faturada_em >= pedido_em)
+    ),
+    CONSTRAINT vendas_auditoria_cancelamento CHECK (
+        (cancelada_por IS NULL AND motivo_cancelamento IS NULL)
+        OR (situacao = 'cancelada' AND cancelada_por IS NOT NULL
+            AND motivo_cancelamento IS NOT NULL AND motivo_cancelamento ~ '[^[:space:]]')
+    ),
+    CONSTRAINT vendas_cancelamento_auditado CHECK (
+        situacao <> 'cancelada' OR (cancelada_por IS NOT NULL AND motivo_cancelamento IS NOT NULL)
+    )
 );
 
 CREATE TABLE rauvotech.itens_venda (

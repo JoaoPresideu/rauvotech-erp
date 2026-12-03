@@ -48,7 +48,7 @@ indicadores gerenciais e documentação analítica.
 ## Situação atual
 
 Projeto em desenvolvimento incremental.
-Ambiente configurado, com controle de acesso e módulos de Cadastros, Estoque e Compras implementados.
+Ambiente configurado, com controle de acesso e módulos de Cadastros, Estoque, Compras e Vendas implementados.
 
 [Documentação técnica de autenticação e controle de acesso](docs/autenticacao.md)
 
@@ -89,3 +89,36 @@ Execute na raiz do repositório em PowerShell. Indique os binários locais do Po
 Cada teste de integração cria e encerra seu próprio cluster local descartável, restrito a `127.0.0.1`. Compras testa banco novo e instalação anterior no mesmo cluster, incluindo migração, permissões diretas e herdadas, cancelamentos, recebimentos concorrentes e rollback. Estoque valida a proteção do histórico e o bloqueio de saídas concorrentes.
 
 Em uma instância local descartável preparada para a interface, valide com gestor e funcionário. Registre um pedido com dois produtos e confira que o estoque e os títulos só mudam no recebimento. Receba em duas ou mais etapas e confira a quantidade pendente, o saldo por localização e a soma dos títulos. Abra a mesma compra em duas sessões e confirme que uma conferência desatualizada exige recarga. Com a estrutura de auditoria nesse ambiente local, cancele um pedido sem recebimento e outro já recebido. Confira os responsáveis, motivos, estornos e títulos cancelados. Confira também a recusa quando o saldo no local for insuficiente ou houver pagamento sem estorno. Use uma identidade de funcionário para confirmar que somente a consulta está disponível.
+
+## Vendas
+
+Use **Consultar vendas** para pesquisar por identificação, cliente ou referência de faturamento, filtrar por situação e período e consultar itens, datas, estoque e contas a receber. Funcionários têm acesso de consulta e download de comprovantes. Gestores e administradores também podem registrar, confirmar, faturar e cancelar.
+
+1. Em **Novo orçamento**, selecione um cliente ativo ou marque **Venda sem cliente identificado**. Adicione os itens com preço praticado, custo e desconto. O preço cadastrado é a referência inicial. O custo sugerido vem da última aquisição válida, líquido do desconto e arredondado ao centavo. Sem referência disponível, preencha o custo explicitamente.
+2. Na consulta, confirme o orçamento como pedido. A confirmação registra a data. O estoque é conferido quando o pedido for faturado.
+3. Em **Faturar**, selecione um local existente para cada item e clique em **Conferir disponibilidade**. Confira o saldo agregado, preencha a referência comercial se aplicável e o vencimento para vendas de valor positivo. A confirmação grava as saídas, a conta a receber e o faturamento juntos.
+4. Consulte e baixe o **Comprovante comercial** em HTML para imprimir. Ele identifica a venda e a situação, usa o preço e o desconto históricos e omite custos. O comprovante é não fiscal e não comprova pagamento.
+5. Para cancelar, confirme e informe a justificativa. A venda faturada devolve o estoque aos locais das saídas e cancela o título elegível. Recebimentos financeiros efetivos precisam ser estornados antes do cancelamento.
+
+### Aplicação manual no Supabase
+
+Em instalação existente com as permissões de Compras já aplicadas, execute no SQL Editor, com o papel administrador dos objetos, na seguinte ordem:
+
+1. [vendas_cancelamento_proposta.sql](database/vendas_cancelamento_proposta.sql) acrescenta a auditoria e corrige a restrição que impedia orçamentos sem data de pedido. Pule este passo se a instalação já tiver a estrutura de Vendas atualizada.
+2. [vendas_permissoes.sql](database/vendas_permissoes.sql) restringe somente Vendas e seus itens.
+3. [vendas_verificar_permissoes.sql](database/vendas_verificar_permissoes.sql) mostra as permissões efetivas e os pré-requisitos de bloqueio. Confira o resultado antes de disponibilizar a nova versão.
+
+Uma instalação nova usa [schema.sql](database/schema.sql), a configuração de `rauvotech_app` e [permissions.sql](database/permissions.sql), seguidos das verificações de Vendas e Compras. A migração de Vendas preserva cancelamentos antigos mesmo sem auditoria conhecida. Consulte o [modelo de dados](docs/modelo_dados.md#módulo-de-vendas) para o protocolo de bloqueios e os contratos de Ordens de Serviço e Financeiro.
+
+### Testes de Vendas
+
+Execute na raiz do repositório. Os cenários reais iniciam clusters PostgreSQL locais descartáveis com acesso restrito a `127.0.0.1`. Ajuste o caminho dos binários para a instalação local do PostgreSQL 17 ou superior.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m tests.integration.vendas_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
+.\.venv\Scripts\python.exe -m tests.integration.compras_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
+.\.venv\Scripts\python.exe -m tests.integration.estoque_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
+```
+
+Para validar pela interface em banco descartável, registre um orçamento com dois itens e confira a sugestão ou ausência de custo. Confirme o pedido e confira que saldos e títulos só mudam no faturamento. Use dois itens no mesmo produto e local para conferir a soma solicitada. Abra o comprovante como funcionário. Cancele a venda como gestor e confira o saldo devolvido, o título cancelado, os dados de auditoria e a marca de cancelamento no comprovante.

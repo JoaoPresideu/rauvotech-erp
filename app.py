@@ -4,6 +4,7 @@ from database.usuarios import ConsultaUsuarioErro
 from modules.cadastros import mostrar_cadastros
 from modules.compras import mostrar_compras
 from modules.estoque import mostrar_estoque
+from modules.vendas import mostrar_vendas
 from services.autorizacao import UsuarioAutorizado, autorizar_usuario
 
 
@@ -99,6 +100,10 @@ def mostrar_pagina_compras():
     mostrar_compras(usuario)
 
 
+def mostrar_pagina_vendas():
+    mostrar_vendas(usuario)
+
+
 def mostrar_pagina_estoque():
     mostrar_estoque(usuario)
 
@@ -118,7 +123,7 @@ pagina = st.navigation(
         st.Page(mostrar_inicio, title="Início", icon=":material/home:", default=True),
         st.Page(mostrar_pagina_cadastros, title="Cadastros", icon=":material/badge:", url_path="cadastros"),
         st.Page(mostrar_pagina_compras, title="Compras", icon=":material/shopping_cart:", url_path="compras"),
-        criar_pagina_modulo("Vendas", ":material/point_of_sale:", "vendas"),
+        st.Page(mostrar_pagina_vendas, title="Vendas", icon=":material/point_of_sale:", url_path="vendas"),
         st.Page(mostrar_pagina_estoque, title="Estoque", icon=":material/inventory_2:", url_path="estoque"),
         criar_pagina_modulo(
             "Ordens de serviço", ":material/build:", "ordens-de-servico"

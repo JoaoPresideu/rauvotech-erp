@@ -87,8 +87,10 @@ O arquivo [`database/permissions.sql`](../database/permissions.sql) define, em u
 | --- | --- |
 | Banco `postgres` | `CONNECT` |
 | Esquema `rauvotech` e domínio `rauvotech.valor_monetario` | `USAGE` |
-| Tabelas existentes no esquema, exceto as quatro linhas seguintes | `SELECT`, `INSERT` e `UPDATE` |
+| Tabelas existentes no esquema, exceto as seis linhas seguintes | `SELECT`, `INSERT` e `UPDATE` |
 | `itens_compra` | `SELECT` e `INSERT` |
+| `itens_venda` | `SELECT` e `INSERT` |
+| `vendas` | `SELECT`, `INSERT` e `UPDATE` em `situacao`, `pedido_em`, `faturada_em`, `referencia_faturamento`, `cancelada_em`, `cancelada_por` e `motivo_cancelamento` |
 | `compras` | `SELECT`, `INSERT` e `UPDATE` em `situacao`, `recebida_em`, `cancelada_em`, `cancelada_por` e `motivo_cancelamento` |
 | `lancamentos_financeiros` | `SELECT`, `INSERT` e `UPDATE` em `cancelado_em`, `cancelado_por` e `motivo_cancelamento` |
 | `movimentacoes_estoque` e `movimentacoes_financeiras` | `SELECT` e `INSERT` |
@@ -203,3 +205,33 @@ Em compras canceladas, o detalhe oculta a coluna de pendências. O serviço cont
 As restrições de SQL protegem custos, quantidades e movimentos históricos contra atualização direta pelo papel da aplicação. A consistência entre linhas e as transições nas colunas permitidas ainda dependem dos serviços e do protocolo de bloqueios. O modelo de recebimento continua com uma localização por operação e sem vínculo direto de lote entre entradas e título.
 
 Vendas deve usar os contratos de estoque e preservar os vínculos e valores históricos nos itens. Financeiro deve bloquear o título antes de calcular saldo, liquidar ou estornar, conferir seu estado após o bloqueio e rejeitar operações em títulos cancelados. Se precisar tocar o documento ou estoque, deve respeitar a ordem global de bloqueios. A contraparte de um título de compra deve vir do fornecedor do documento. Os testes unitários e o comando explícito para integração local estão no [README](../README.md#testes-de-compras).
+
+## Módulo de Vendas
+
+A página `modules/vendas.py` recebe o `UsuarioAutorizado` de `app.py`. `services/vendas.py` valida os perfis e controla o fluxo em transações. `database/vendas.py` usa SQL parametrizado na conexão do chamador. A leitura detalhada usa um snapshot `REPEATABLE READ READ ONLY` para cabeçalho, itens, movimentos e títulos. A lista pagina por ID decrescente, com busca por ID, cliente ou referência e filtro pelo período de criação no calendário de Fortaleza (UTC−03). Clientes e produtos inativos continuam visíveis nos documentos históricos.
+
+### Orçamento, pedido e custo histórico
+
+O orçamento é criado com itens válidos na mesma transação. Cliente e produtos escolhidos precisam estar ativos no registro. O cliente é opcional e a associação existente pode seguir para pedido e faturamento se o cadastro tiver sido inativado. Produtos inativos bloqueiam o faturamento e continuam aptos a estorno. O orçamento guarda o preço praticado, o custo confirmado, a quantidade e o desconto por item. O total da linha é gerado pelo PostgreSQL. O pedido registra a confirmação e sua data. Estoque e financeiro passam a refletir a venda no faturamento. O fluxo dispensa reserva física e correções do documento gravado ocorrem por cancelamento e novo orçamento.
+
+Para sugerir custo, Vendas busca o último movimento de entrada de compra do produto por `ocorrida_em` decrescente e desempata pelo ID decrescente. Entradas estornadas e compras canceladas ficam fora da seleção. Divide o valor líquido do item da compra (quantidade contratada × custo unitário − desconto total) pela quantidade contratada. Arredonda o resultado ao centavo com `Decimal` e `ROUND_HALF_UP`. O operador confirma ou altera esse custo. Sem aquisição válida, o preenchimento é obrigatório e um valor zero só é aceito quando explicitamente informado. A referência é comercial. Ela não identifica o lote vendido e o ERP não apura custo contábil por FIFO ou média ponderada.
+
+### Faturamento e cancelamento
+
+O faturamento é integral e usa `READ COMMITTED`. A venda é bloqueada com `FOR UPDATE` e deve continuar em `pedido`. O serviço confere o marco do pedido e revalida os itens. Bloqueia todos os produtos em ordem crescente pelo serviço de Estoque, valida que estão ativos e agrupa as quantidades por produto e localização. Cada posição compara o saldo disponível e a contagem de movimentos com o snapshot da conferência. Uma alteração no estoque invalida a conferência mesmo quando ainda há saldo. O serviço registra cada saída com origem `venda` e a conexão da transação. Um total positivo gera um único `a_receber` do valor líquido, com `venda_id`, sem contraparte avulsa. Vencimento é obrigatório nesse caso e corresponde à meia-noite de Fortaleza na data escolhida. A data de competência corresponde à geração do título no faturamento. A falha de qualquer etapa reverte as saídas, o título e o status.
+
+Cancelamentos exigem confirmação e justificativa. Orçamento e pedido sem faturamento são cancelados sem efeitos de estoque ou financeiro. Em vendas faturadas, o serviço valida os vínculos das saídas, bloqueia os produtos e então os títulos. A liquidação líquida é recalculada após o bloqueio. Havendo recebimento financeiro efetivo, o cancelamento é recusado. Quando elegível, estorna as saídas ainda abertas nos locais originais e cancela títulos abertos na mesma transação. O movimento original, o título, os itens e as datas de pedido e faturamento são preservados. Uma venda legada faturada com histórico de saídas inconsistente exige revisão antes do cancelamento.
+
+### Comprovante e responsabilidades
+
+O comprovante comercial não fiscal é exibido e baixado em HTML imprimível. Inclui situação, referência, cliente quando identificado, data de faturamento, produtos, quantidades, preços, descontos e total. Omite custo e margem e informa que não comprova pagamento. Vendas faturadas e depois canceladas continuam consultáveis com a situação de cancelamento em destaque.
+
+Nomes, SKU e identificação de cadastros são consultados nos registros atuais. Valores e quantidades vêm dos itens históricos. O cabeçalho guarda o autor do orçamento e a data da confirmação do pedido. A confirmação do pedido não tem campo próprio de responsável. O operador do faturamento é identificado nas saídas comerciais quando há um único responsável identificável, inclusive em vendas de valor zero. O cancelamento registra operador, data e motivo na venda.
+
+### Instalação, permissões e próximos módulos
+
+Para instalações existentes com a estrutura de Compras já atualizada, aplique manualmente [vendas_cancelamento_proposta.sql](../database/vendas_cancelamento_proposta.sql), [vendas_permissoes.sql](../database/vendas_permissoes.sql) e [vendas_verificar_permissoes.sql](../database/vendas_verificar_permissoes.sql), nessa ordem. A migração acrescenta a FK de `cancelada_por` e a justificativa obrigatória para cancelamentos novos, com `NOT VALID` para preservar os cancelamentos anteriores. Também substitui `vendas_check1`, que exigia data de pedido até em orçamentos. A nova restrição exige que um faturamento informado tenha data de pedido igual ou anterior. O script pressupõe o nome da restrição do esquema anterior do projeto. Em um banco novo, a restrição já é validada em [schema.sql](../database/schema.sql). Configure o papel e execute [permissions.sql](../database/permissions.sql), seguido da verificação.
+
+A consulta de verificação indica `SELECT` e `INSERT` para Vendas e itens, `UPDATE` por coluna apenas para os campos permitidos em Vendas e os quatro pré-requisitos de bloqueio. O script avulso revoga concessões diretas de tabela e coluna, verifica o acesso efetivo de `PUBLIC` e dos papéis associados e aborta em caso de escrita proibida, propriedade ou superusuário. As permissões de Compras, Estoque e Financeiro permanecem aplicáveis. A consistência entre tabelas depende de todos os escritores usarem os serviços.
+
+Ordens de Serviço deve repassar a conexão da própria transação para as operações de Estoque e validar a origem de cada movimento e estorno. Operações que atravessam módulos bloqueiam **documento → produtos por ID → títulos por ID**. Financeiro deve bloquear e revalidar o título antes de liquidar ou estornar, rejeitar liquidação em títulos cancelados e respeitar a ordem global se também precisar tocar o documento. A contraparte de uma conta vinculada a venda é obtida na própria venda, quando identificada. Os comandos de teste e o roteiro manual estão no [README](../README.md#testes-de-vendas).

@@ -1,6 +1,5 @@
 """Regras de pedidos, recebimentos e cancelamentos de Compras."""
 
-import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -11,6 +10,7 @@ from psycopg import Error, errors
 from database import compras as repositorio
 from database.connection import DatabaseConnectionError, transaction
 from services import cadastros, estoque
+from services.valores_comerciais import CENTAVO, MAX_VALOR, moeda
 
 
 SITUACOES = {
@@ -19,8 +19,6 @@ SITUACOES = {
     "recebida": "Recebida",
     "cancelada": "Cancelada",
 }
-MAX_VALOR = Decimal("999999999999.99")
-CENTAVO = Decimal("0.01")
 FUSO = timezone(timedelta(hours=-3))
 
 
@@ -62,16 +60,10 @@ def _texto(valor, campo, *, obrigatorio=False):
 
 
 def _moeda(valor, campo):
-    if not isinstance(valor, (str, Decimal, int)) or not re.fullmatch(
-        r"[0-9]{1,12}(?:[,.][0-9]{1,2})?", str(valor).strip()
-    ):
-        # Decimais como 0E-8 ou 1.000 podem representar valores exatos em centavos.
-        if isinstance(valor, Decimal) and valor.is_finite() and 0 <= valor <= MAX_VALOR:
-            normalizado = valor.quantize(CENTAVO)
-            if normalizado == valor:
-                return normalizado
-        raise CompraErro(f"Informe {campo} entre 0 e 999999999999,99, com até duas casas decimais.")
-    return Decimal(str(valor).strip().replace(",", "."))
+    try:
+        return moeda(valor, campo)
+    except ValueError as erro:
+        raise CompraErro(str(erro)) from None
 
 
 def validar_item(produto_id, quantidade, custo_unitario, desconto):

@@ -28,6 +28,8 @@ DECLARE
 BEGIN
     FOREACH tabela IN ARRAY ARRAY[
         'rauvotech.itens_compra'::regclass,
+        'rauvotech.itens_venda'::regclass,
+        'rauvotech.vendas'::regclass,
         'rauvotech.compras'::regclass,
         'rauvotech.lancamentos_financeiros'::regclass,
         'rauvotech.movimentacoes_financeiras'::regclass
@@ -42,6 +44,8 @@ END $$;
 
 GRANT UPDATE (situacao, recebida_em, cancelada_em, cancelada_por, motivo_cancelamento)
     ON TABLE rauvotech.compras TO rauvotech_app;
+GRANT UPDATE (situacao, pedido_em, faturada_em, referencia_faturamento, cancelada_em, cancelada_por, motivo_cancelamento)
+    ON TABLE rauvotech.vendas TO rauvotech_app;
 GRANT UPDATE (cancelado_em, cancelado_por, motivo_cancelamento)
     ON TABLE rauvotech.lancamentos_financeiros TO rauvotech_app;
 
@@ -51,7 +55,11 @@ DECLARE
     violacao record;
 BEGIN
     WITH alvos(tabela, colunas_editaveis) AS (
-        VALUES ('rauvotech.itens_compra'::regclass, ARRAY[]::text[]),
+        VALUES ('rauvotech.itens_venda'::regclass, ARRAY[]::text[]),
+               ('rauvotech.vendas'::regclass,
+                ARRAY['situacao', 'pedido_em', 'faturada_em', 'referencia_faturamento', 'cancelada_em',
+                      'cancelada_por', 'motivo_cancelamento']),
+               ('rauvotech.itens_compra'::regclass, ARRAY[]::text[]),
                ('rauvotech.compras'::regclass,
                 ARRAY['situacao', 'recebida_em', 'cancelada_em', 'cancelada_por', 'motivo_cancelamento']),
                ('rauvotech.lancamentos_financeiros'::regclass,
@@ -78,7 +86,9 @@ BEGIN
     END IF;
 
     IF NOT (
-        has_table_privilege('rauvotech_app', 'rauvotech.fornecedores', 'SELECT')
+        has_table_privilege('rauvotech_app', 'rauvotech.clientes', 'SELECT')
+        AND has_any_column_privilege('rauvotech_app', 'rauvotech.clientes', 'UPDATE')
+        AND has_table_privilege('rauvotech_app', 'rauvotech.fornecedores', 'SELECT')
         AND has_any_column_privilege('rauvotech_app', 'rauvotech.fornecedores', 'UPDATE')
         AND has_table_privilege('rauvotech_app', 'rauvotech.produtos', 'SELECT')
         AND has_any_column_privilege('rauvotech_app', 'rauvotech.produtos', 'UPDATE')
