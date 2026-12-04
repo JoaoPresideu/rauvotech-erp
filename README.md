@@ -70,7 +70,7 @@ Em **Compras**, pesquise pelo ID, fornecedor ou documento, filtre por situação
 2. Em **Consultar compras**, abra o pedido e clique em **Preparar operações**. Informe as quantidades da entrega para cada item e a localização comum à operação. Quando o total líquido for positivo, informe o vencimento. Cada confirmação registra as entradas e reconhece a obrigação a pagar na mesma transação. Os descontos são rateados cumulativamente em centavos. O pedido fica parcialmente recebido até completar todos os itens.
 3. Para cancelar, prepare a operação, confirme e informe a justificativa. O cancelamento integral preserva o pedido e estorna as entradas nas localizações originais. Títulos em aberto ou com liquidações integralmente estornadas são cancelados. Pagamentos ainda efetivos e saldo insuficiente bloqueiam toda a operação.
 
-A revisão de recebimento invalida formulários antigos quando o histórico muda. Compras canceladas exibem as quantidades solicitadas e o histórico de entradas e estornos, com a coluna **Pendente** oculta. Vendas deve reutilizar os serviços de Estoque. Financeiro deve bloquear e revalidar o título antes de liquidar ou estornar. Veja os [contratos e a ordem dos bloqueios](docs/modelo_dados.md#módulo-de-compras).
+A revisão de recebimento invalida formulários antigos quando o histórico muda. Compras canceladas exibem as quantidades solicitadas e o histórico de entradas e estornos, com a coluna **Pendente** oculta. O Financeiro bloqueia e revalida o título antes de pagar ou estornar. [Contratos e ordem dos bloqueios](docs/modelo_dados.md#módulo-de-compras)
 
 ### Aplicação manual no Supabase
 
@@ -163,3 +163,43 @@ Em instalação nova, execute [schema.sql](database/schema.sql), configure o pap
 A integração cria um cluster em `127.0.0.1` e testa instalação nova, migração, permissões, rollback, estornos e disputa de estoque entre OS e entre OS e Vendas.
 
 Para validar pela interface em ambiente local descartável, abra uma OS mista. Confira que orçamento e aprovação preservam os saldos. Conclua com dois itens da mesma peça no mesmo local e confira se a baixa corresponde à soma. Confira título, histórico e comprovante. Entregue uma OS com valor pendente e cancele outra após confirmar a recuperação das peças. Confira os estornos nos locais originais. Repita com uma OS apenas de serviços e valor zero. Entre como funcionário e confira a consulta e o download.
+
+## Módulo Financeiro
+
+O Financeiro reúne contas a pagar e a receber, movimentações, posição atual, fluxo de caixa por ocorrência e reconhecimento operacional por competência. As consultas incluem filtros, paginação e histórico auditável. Funcionários consultam os dados. Gestores e administradores também podem criar títulos avulsos, registrar pagamentos e recebimentos parciais ou integrais, estornar uma liquidação por inteiro e cancelar títulos avulsos sem liquidação efetiva.
+
+Compras, Vendas e Ordens de Serviço geram seus próprios títulos e controlam o cancelamento comercial. Um título avulso pode ter cliente ou fornecedor ativo, conforme o tipo, ou ficar sem contraparte. Uma correção cadastral de título avulso é feita por cancelamento auditado e novo lançamento. Os contratos de saldo, bloqueio e competência estão descritos no [modelo de dados](docs/modelo_dados.md#módulo-financeiro).
+
+Criar um avulso exige confirmação. Após o sucesso, a sessão substitui o formulário anterior. Um novo formulário confirmado pode registrar outro título com os mesmos dados. Se a conexão cair durante o commit, consulte a lista de lançamentos antes de repetir. A proteção vale para o formulário da sessão, sem garantia de idempotência transacional completa. O Financeiro registra movimentos operacionais e dispensa processamento bancário e conciliação.
+
+O detalhe do título e a página exibida de movimentações usam o mesmo snapshot de leitura, inclusive para mostrar a revisão e identificar liquidações disponíveis para estorno.
+
+O módulo usa as 16 tabelas do esquema atual. O script abaixo diagnostica permissões efetivas, inclusive as de `PUBLIC` e de papéis associados, e aborta se houver incompatibilidades. Ele pode ser revisado junto às concessões já aplicadas de `permissions.sql`. [Verificação de permissões](database/financeiro_verificar_permissoes.sql)
+
+### Validação funcional do Financeiro
+
+Use um ambiente local descartável para este roteiro.
+
+1. Entre como gestor. Crie uma receita avulsa e uma despesa sem contraparte, com vencimentos diferentes. Confira a posição atual, o filtro de vencidos e o reconhecimento por competência. Confira que o caixa só muda após a liquidação.
+2. Registre um recebimento parcial e um pagamento integral. Confira o histórico, os saldos e os sinais no resumo diário. Abra o mesmo título em duas sessões e tente confirmar a partir do histórico anterior após gravar em uma delas.
+3. Estorne a liquidação com justificativa. Confira o movimento original e o vínculo do estorno. Após estornar as liquidações do avulso, cancele-o e inclua os cancelados na busca. Confira a auditoria e a permanência dos movimentos no caixa.
+4. Compare títulos de Compras, Vendas e Ordens de Serviço com suas contrapartes e documentos. Teste o cancelamento no módulo de origem antes e depois de estornar o pagamento ou recebimento efetivo.
+5. Entre como funcionário e confira as quatro áreas de consulta e a ausência de controles de gravação.
+
+### Testes do Financeiro
+
+O executor unitário ativa o bloqueio da conexão padrão, inclusive em threads. Execute com o modo de teste ativo.
+
+```powershell
+$env:RAUVOTECH_MODO_TESTE = '1'
+.\.venv\Scripts\python.exe -m tests.executar_unitarios
+```
+
+A integração real do Financeiro está preparada e pendente de execução. Após revisão técnica, execute em ambiente com rede isolada, em um shell sem opções de conexão `PG*`. O executor inicia um PostgreSQL descartável em `127.0.0.1` com porta dinâmica, verifica o diretório de dados e encerra o cluster ao final. Ele usa conexões explícitas e fixtures locais.
+
+```powershell
+$env:RAUVOTECH_MODO_TESTE = '1'
+.\.venv\Scripts\python.exe -m tests.integration.financeiro_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
+```
+
+Os cenários cobrem instalação nova, permissões, pagamentos e recebimentos parciais e integrais, liquidações e estornos concorrentes, cancelamento comercial, rollback, imutabilidade e efeitos de caixa de estornos em outro período. A preparação inclui também concessões indevidas temporárias a `PUBLIC` e a papéis associados, além de históricos inconsistentes inseridos após os cenários válidos.

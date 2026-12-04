@@ -4,6 +4,7 @@ from database.usuarios import ConsultaUsuarioErro
 from modules.cadastros import mostrar_cadastros
 from modules.compras import mostrar_compras
 from modules.estoque import mostrar_estoque
+from modules.financeiro import mostrar_financeiro
 from modules.ordens_servico import mostrar_ordens_servico
 from modules.vendas import mostrar_vendas
 from services.autorizacao import UsuarioAutorizado, autorizar_usuario
@@ -28,14 +29,6 @@ def mostrar_inicio():
     st.caption(
         "Projeto acadêmico da disciplina de Sistemas de Informação e Tecnologias da UFAPE."
     )
-
-
-def criar_pagina_modulo(titulo, icone, caminho):
-    def mostrar_modulo():
-        st.title(titulo)
-        st.info("Módulo em desenvolvimento.", icon=":material/info:")
-
-    return st.Page(mostrar_modulo, title=titulo, icon=icone, url_path=caminho)
 
 
 def mostrar_login():
@@ -113,6 +106,10 @@ def mostrar_pagina_ordens_servico():
     mostrar_ordens_servico(usuario)
 
 
+def mostrar_pagina_financeiro():
+    mostrar_financeiro(usuario)
+
+
 with st.sidebar:
     st.header("RauvoTech ERP")
     st.text(usuario.nome)
@@ -132,7 +129,8 @@ pagina = st.navigation(
         st.Page(mostrar_pagina_estoque, title="Estoque", icon=":material/inventory_2:", url_path="estoque"),
         st.Page(mostrar_pagina_ordens_servico, title="Ordens de serviço",
                 icon=":material/build:", url_path="ordens-de-servico"),
-        criar_pagina_modulo("Financeiro", ":material/account_balance_wallet:", "financeiro"),
+        st.Page(mostrar_pagina_financeiro, title="Financeiro",
+                icon=":material/account_balance_wallet:", url_path="financeiro"),
     ]
 )
 pagina.run()
