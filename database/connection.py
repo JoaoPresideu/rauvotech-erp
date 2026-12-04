@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import os
 
 import psycopg
 import streamlit as st
@@ -12,9 +13,21 @@ class DatabaseConnectionError(RuntimeError):
     """Falha ao configurar ou estabelecer a conexão com o banco."""
 
 
+def ativar_modo_teste() -> None:
+    """Bloqueia a conexão padrão no processo e nos subprocessos que herdam o ambiente."""
+    os.environ["RAUVOTECH_MODO_TESTE"] = "1"
+
+
+def _modo_teste() -> bool:
+    return os.environ.get("RAUVOTECH_MODO_TESTE") == "1"
+
+
 @contextmanager
 def transaction() -> Iterator[psycopg.Connection]:
     """Abre uma conexão por operação e confirma ou desfaz a transação ao sair."""
+    if _modo_teste():
+        raise DatabaseConnectionError("Conexão padrão bloqueada em modo de teste. Use a conexão de teste explícita.")
+
     try:
         settings = st.secrets["database"]
         parameters = {

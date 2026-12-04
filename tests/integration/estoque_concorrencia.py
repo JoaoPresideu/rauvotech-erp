@@ -14,6 +14,7 @@ from queue import Queue
 import psycopg
 from psycopg.errors import InsufficientPrivilege
 
+from database.connection import ativar_modo_teste
 from database import estoque as repositorio
 from services import estoque
 from services.autorizacao import UsuarioAutorizado
@@ -126,6 +127,7 @@ def testar(conectar):
 
 
 def main(executar_cenario=testar, descricao=__doc__):
+    ativar_modo_teste()
     parser = argparse.ArgumentParser(description=descricao)
     parser.add_argument("--pg-bin", required=True, type=Path, help="Pasta bin de uma instalação local de PostgreSQL 17 ou superior.")
     args = parser.parse_args()

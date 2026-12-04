@@ -22,8 +22,9 @@ A versão de referência é PostgreSQL 17.12, utilizada no ambiente oficial do S
 | `itens_compra` | Produto, quantidade, custo unitário histórico, desconto e total da linha. Um item pode ter várias entradas de estoque. |
 | `vendas` | Orçamento que pode avançar para pedido, faturamento ou cancelamento. Registra os marcos do processo e admite venda sem cliente identificado. |
 | `itens_venda` | Produto, quantidade, preço e custo unitários históricos, desconto e total da linha. Pode originar saídas de estoque. |
-| `ordens_servico` | Atendimento de um cliente, com responsável pela abertura, técnico opcional, equipamento, número de série, problema, diagnóstico, situação e datas. |
+| `ordens_servico` | Atendimento com cliente, operador, técnico, equipamento, diagnóstico, situação, datas, revisão e auditoria de cancelamento. |
 | `itens_ordem_servico` | Peça ou serviço, com quantidade, preço, custo histórico e desconto. Somente itens de peça podem originar saídas de estoque. |
+| `historico_ordens_servico` | Eventos de abertura e transição com estado anterior e novo, operador, instante e observação. |
 | `movimentacoes_estoque` | Entradas, saídas, ajustes de inventário e estornos por produto e localização, com usuário, data de ocorrência e de registro. |
 | `lancamentos_financeiros` | Contas a pagar e a receber, com valor, competência e vencimento. Podem ser avulsas ou vinculadas a compra, venda ou ordem de serviço. |
 | `movimentacoes_financeiras` | Liquidações parciais ou integrais e seus estornos, com valor, meio, usuário e datas. Cada movimento pertence a um lançamento. |
@@ -45,6 +46,8 @@ erDiagram
     usuarios ||--o{ ordens_servico : abre
     usuarios o|--o{ ordens_servico : atende
     ordens_servico ||--o{ itens_ordem_servico : contem
+    ordens_servico ||--o{ historico_ordens_servico : registra
+    usuarios ||--o{ historico_ordens_servico : opera
     produtos o|--o{ itens_ordem_servico : peca
     servicos o|--o{ itens_ordem_servico : executado
     produtos ||--o{ movimentacoes_estoque : movimentado
@@ -134,7 +137,7 @@ A página `Cadastros` oferece formulários e listas paginadas de clientes, forne
 - Os próximos módulos devem usar os IDs de cadastro, oferecer registros ativos nas seleções para novas operações e aceitar referências inativas ao consultar o histórico. Preço de cadastro é referência. Preço e custo praticados pertencem aos itens de cada operação. O saldo de estoque depende de `movimentacoes_estoque`; o cadastro grava somente o estoque mínimo.
 - O esquema registra situação e datas dos cadastros. Se houver requisito futuro de auditar o responsável por cada edição ou recuperar valores anteriores, será necessária uma trilha de auditoria específica.
 
-Execute `python -m unittest discover -s tests -v` para testar os formulários, permissões, validações e consultas sem acesso ao Supabase.
+Execute `python -m tests.executar_unitarios` para testar formulários, permissões, validações e consultas com o bloqueio da conexão padrão ativo.
 
 ## Módulo de estoque
 
@@ -235,3 +238,39 @@ Para instalações existentes com a estrutura de Compras já atualizada, aplique
 A consulta de verificação indica `SELECT` e `INSERT` para Vendas e itens, `UPDATE` por coluna apenas para os campos permitidos em Vendas e os quatro pré-requisitos de bloqueio. O script avulso revoga concessões diretas de tabela e coluna, verifica o acesso efetivo de `PUBLIC` e dos papéis associados e aborta em caso de escrita proibida, propriedade ou superusuário. As permissões de Compras, Estoque e Financeiro permanecem aplicáveis. A consistência entre tabelas depende de todos os escritores usarem os serviços.
 
 Ordens de Serviço deve repassar a conexão da própria transação para as operações de Estoque e validar a origem de cada movimento e estorno. Operações que atravessam módulos bloqueiam **documento → produtos por ID → títulos por ID**. Financeiro deve bloquear e revalidar o título antes de liquidar ou estornar, rejeitar liquidação em títulos cancelados e respeitar a ordem global se também precisar tocar o documento. A contraparte de uma conta vinculada a venda é obtida na própria venda, quando identificada. Os comandos de teste e o roteiro manual estão no [README](../README.md#testes-de-vendas).
+
+## Módulo de Ordens de Serviço
+
+A página autenticada em `modules/ordens_servico.py` delega as operações a `services/ordens_servico.py`. O serviço valida `UsuarioAutorizado` e usa `database/ordens_servico.py` na conexão da operação. Funcionários consultam e baixam o documento. Gestores e administradores também alteram a OS. A consulta detalhada carrega cabeçalho, itens, eventos, movimentos e títulos em `REPEATABLE READ READ ONLY`. Datas na interface seguem o calendário de Fortaleza (UTC−03), e os cadastros inativos continuam visíveis no histórico.
+
+### Atendimento e orçamento
+
+A abertura valida o cliente e o técnico opcional em transação. Em diagnóstico, o técnico pode ser selecionado entre usuários ativos. Alterações de técnico e diagnóstico comparam a revisão enviada com a revisão do cabeçalho bloqueado. A revisão aumenta a cada gravação de diagnóstico ou transição. O envio para aprovação exige técnico ativo, diagnóstico e pelo menos um item. Ele valida os cadastros, grava os itens definitivos e muda a situação na mesma transação. Os itens ficam em rascunho de sessão até o envio. A correção comercial de um orçamento definitivo segue por cancelamento auditado e nova OS.
+
+Cada item representa uma peça ou serviço e registra quantidade inteira, preço praticado, custo unitário histórico e desconto total. A coluna `total` é gerada pelo PostgreSQL. A sugestão de custo de peça reutiliza Vendas e considera o valor líquido da última aquisição válida. O operador confirma ou ajusta o custo. Sem referência, preenche-o explicitamente. Serviços usam o preço do catálogo como referência e exigem uma estimativa explícita de custo operacional, que pode ser zero. Essa estimativa serve à margem comercial. A apuração contábil de mão de obra, lotes e FIFO fica fora do módulo.
+
+A aprovação informada pelo cliente é confirmada pelo operador e registrada como evento de entrada em execução. A disponibilidade definitiva das peças é verificada na conclusão. A comprovação da autorização é administrativa, sem portal ou assinatura digital.
+
+### Estoque, Financeiro e cancelamento
+
+A conclusão usa `READ COMMITTED`: bloqueia a OS, revalida diagnóstico, técnico, itens e situação, verifica a ausência de efeitos anteriores e bloqueia produtos com o serviço de Estoque. As quantidades são agregadas por produto e localização. Após adquirir os bloqueios, o serviço recalcula os saldos e compara também a revisão de cada posição com a conferência. As peças saem com origem `ordem_servico` e vínculo por item. Serviços seguem o mesmo fluxo sem localização nem saída. A primeira versão reconhece o consumo na conclusão, sem reserva ou consumo parcial.
+
+Um total líquido positivo gera uma única conta `a_receber` vinculada à OS. A contraparte é o cliente do documento. O vencimento representa a data escolhida à meia-noite em Fortaleza. A competência é a data de geração na conclusão. Estoque, título, situação, data e evento são confirmados ou revertidos juntos. A entrega registra data e operador e aceita saldo pendente. Liquidações e estornos financeiros cabem ao módulo Financeiro.
+
+Antes da conclusão, o cancelamento guarda o motivo e preserva os itens. Depois da conclusão, o serviço confere os vínculos das saídas e exige confirmação da recuperação física se houve consumo. O cancelamento estorna apenas saídas que ainda têm efeito, nos locais originais, e cancela os títulos elegíveis. Recalcula as liquidações depois de bloquear os títulos. Recebimentos efetivos ou vínculos de estoque inconsistentes interrompem a operação. A data de conclusão, as saídas originais, os valores e os estornos permanecem disponíveis. O fluxo bloqueia cancelamento após entrega.
+
+Sob o bloqueio dos títulos, o serviço exige um único `a_receber` com o valor líquido histórico da OS quando positivo, ou nenhum título quando o valor é zero. Ausência de título esperado, duplicação, tipo ou valor divergente exigem revisão do histórico e interrompem a operação antes dos estornos.
+
+A ordem global é **documento → produtos por ID → títulos por ID**. A abertura bloqueia cliente e depois técnico com `FOR SHARE`. Nas operações de diagnóstico, orçamento, aprovação e conclusão, quando exigido, o técnico é bloqueado depois da OS e antes dos produtos. Serviços usados no orçamento e na conclusão são bloqueados com `FOR SHARE` por ID após os produtos. Financeiro deve bloquear e revalidar o título antes de liquidar ou estornar e respeitar a ordem global se também tocar o documento.
+
+### Auditoria, permissões e dados analíticos
+
+`historico_ordens_servico` registra cada transição com o estado anterior obtido do cabeçalho bloqueado e o operador autenticado, na mesma transação. A abertura é o único evento sem estado anterior. O índice temporal ordena eventos por OS, instante e ID. Cancelamentos guardam data, responsável e justificativa no cabeçalho, além do evento. OS anteriores à migração podem ter etapas sem eventos e cancelamentos sem autor ou justificativa. A migração preserva essas lacunas. A restrição anterior de entrega, `ordens_servico_check1`, é substituída para exigir conclusão prévia somente quando há data de entrega. Os demais controles cronológicos continuam vigentes.
+
+`rauvotech_app` pode consultar e inserir nas três tabelas. Pode atualizar somente as colunas operacionais do cabeçalho. Itens e histórico têm acesso de acréscimo, sem atualização, exclusão ou truncamento. Os scripts verificam privilégios efetivos, inclusive concessões de `PUBLIC`, papéis associados, propriedade e superusuário. A consistência entre cabeçalho e eventos e o congelamento da lista de itens dependem do serviço para cada escritor. A ordem dos scripts e os testes estão no [README](../README.md#aplicação-manual).
+
+O esquema e a migração revogam privilégios de `PUBLIC`, `anon` e `authenticated` sobre a tabela de histórico e sua sequência, quando os papéis existem. A verificação detalha também o uso da sequência, os bloqueios de cadastros, as permissões de leitura e inserção de estoque e as permissões financeiras necessárias à conclusão e ao cancelamento.
+
+Os eventos permitem calcular permanência em situação e identificar responsáveis. O cabeçalho dá os marcos de abertura, conclusão e entrega. Itens e movimentos dão o volume de serviços e peças, os custos históricos e a margem comercial estimada. Para análises de conversão, tempos e receita, considere a situação do documento, o cancelamento e os estornos associados. Cancelamentos legados sem eventos ficam fora de métricas que dependam da transição ausente.
+
+O HTML imprimível identifica o registro de abertura, orçamento ou OS concluída e sinaliza cancelamentos. Usa quantidades e valores históricos e consulta os nomes, inclusive de técnicos, nos cadastros atuais. Exibe somente valores comerciais e se identifica como documento não fiscal.

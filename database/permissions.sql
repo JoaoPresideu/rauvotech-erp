@@ -27,6 +27,9 @@ DECLARE
     colunas text;
 BEGIN
     FOREACH tabela IN ARRAY ARRAY[
+        'rauvotech.ordens_servico'::regclass,
+        'rauvotech.itens_ordem_servico'::regclass,
+        'rauvotech.historico_ordens_servico'::regclass,
         'rauvotech.itens_compra'::regclass,
         'rauvotech.itens_venda'::regclass,
         'rauvotech.vendas'::regclass,
@@ -49,13 +52,19 @@ GRANT UPDATE (situacao, pedido_em, faturada_em, referencia_faturamento, cancelad
 GRANT UPDATE (cancelado_em, cancelado_por, motivo_cancelamento)
     ON TABLE rauvotech.lancamentos_financeiros TO rauvotech_app;
 
+GRANT UPDATE (tecnico_id, diagnostico, situacao, revisao, concluida_em, entregue_em, cancelada_em, cancelada_por, motivo_cancelamento)
+    ON TABLE rauvotech.ordens_servico TO rauvotech_app;
+
 -- Aborta se PUBLIC, propriedade ou um papel associado mantiver escrita proibida.
 DO $$
 DECLARE
     violacao record;
 BEGIN
     WITH alvos(tabela, colunas_editaveis) AS (
-        VALUES ('rauvotech.itens_venda'::regclass, ARRAY[]::text[]),
+        VALUES ('rauvotech.ordens_servico'::regclass, ARRAY['tecnico_id', 'diagnostico', 'situacao', 'revisao', 'concluida_em', 'entregue_em', 'cancelada_em', 'cancelada_por', 'motivo_cancelamento']),
+               ('rauvotech.itens_ordem_servico'::regclass, ARRAY[]::text[]),
+               ('rauvotech.historico_ordens_servico'::regclass, ARRAY[]::text[]),
+               ('rauvotech.itens_venda'::regclass, ARRAY[]::text[]),
                ('rauvotech.vendas'::regclass,
                 ARRAY['situacao', 'pedido_em', 'faturada_em', 'referencia_faturamento', 'cancelada_em',
                       'cancelada_por', 'motivo_cancelamento']),

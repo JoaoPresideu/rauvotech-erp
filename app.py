@@ -4,6 +4,7 @@ from database.usuarios import ConsultaUsuarioErro
 from modules.cadastros import mostrar_cadastros
 from modules.compras import mostrar_compras
 from modules.estoque import mostrar_estoque
+from modules.ordens_servico import mostrar_ordens_servico
 from modules.vendas import mostrar_vendas
 from services.autorizacao import UsuarioAutorizado, autorizar_usuario
 
@@ -108,6 +109,10 @@ def mostrar_pagina_estoque():
     mostrar_estoque(usuario)
 
 
+def mostrar_pagina_ordens_servico():
+    mostrar_ordens_servico(usuario)
+
+
 with st.sidebar:
     st.header("RauvoTech ERP")
     st.text(usuario.nome)
@@ -125,9 +130,8 @@ pagina = st.navigation(
         st.Page(mostrar_pagina_compras, title="Compras", icon=":material/shopping_cart:", url_path="compras"),
         st.Page(mostrar_pagina_vendas, title="Vendas", icon=":material/point_of_sale:", url_path="vendas"),
         st.Page(mostrar_pagina_estoque, title="Estoque", icon=":material/inventory_2:", url_path="estoque"),
-        criar_pagina_modulo(
-            "Ordens de serviço", ":material/build:", "ordens-de-servico"
-        ),
+        st.Page(mostrar_pagina_ordens_servico, title="Ordens de serviço",
+                icon=":material/build:", url_path="ordens-de-servico"),
         criar_pagina_modulo("Financeiro", ":material/account_balance_wallet:", "financeiro"),
     ]
 )

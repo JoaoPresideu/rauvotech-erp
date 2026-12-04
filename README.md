@@ -48,13 +48,19 @@ indicadores gerenciais e documentação analítica.
 ## Situação atual
 
 Projeto em desenvolvimento incremental.
-Ambiente configurado, com controle de acesso e módulos de Cadastros, Estoque, Compras e Vendas implementados.
+Ambiente configurado, com controle de acesso e módulos de Cadastros, Estoque, Compras, Vendas e Ordens de Serviço implementados.
 
 [Documentação técnica de autenticação e controle de acesso](docs/autenticacao.md)
 
 [Documentação técnica do módulo de cadastros](docs/modelo_dados.md#módulo-de-cadastros)
 
 [Documentação técnica do módulo de estoque](docs/modelo_dados.md#módulo-de-estoque)
+
+## Execução segura dos testes
+
+Na raiz do repositório, execute os testes unitários com `.\.venv\Scripts\python.exe -m tests.executar_unitarios`. O executor ativa `RAUVOTECH_MODO_TESTE=1` antes de descobrir os testes. Nesse modo, a conexão padrão falha antes de ler a configuração do Streamlit ou chamar o driver, inclusive em threads.
+
+Os quatro comandos de integração abaixo também ativam essa proteção no ponto de entrada compartilhado. Execute-os separadamente, em máquina local com PostgreSQL instalado, após revisão. Cada comando usa uma conexão explícita a um cluster descartável restrito a `127.0.0.1` e confirma seu diretório de dados. Mantenha o banco oficial isolado da execução e use um ambiente sem variáveis `PG*`.
 
 ## Compras
 
@@ -81,7 +87,7 @@ Em uma instalação **nova**, execute [schema.sql](database/schema.sql), configu
 Execute na raiz do repositório em PowerShell. Indique os binários locais do PostgreSQL 17 ou superior no teste de integração.
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m tests.executar_unitarios
 .\.venv\Scripts\python.exe -m tests.integration.compras_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
 .\.venv\Scripts\python.exe -m tests.integration.estoque_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
 ```
@@ -115,10 +121,45 @@ Uma instalação nova usa [schema.sql](database/schema.sql), a configuração de
 Execute na raiz do repositório. Os cenários reais iniciam clusters PostgreSQL locais descartáveis com acesso restrito a `127.0.0.1`. Ajuste o caminho dos binários para a instalação local do PostgreSQL 17 ou superior.
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m tests.executar_unitarios
 .\.venv\Scripts\python.exe -m tests.integration.vendas_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
 .\.venv\Scripts\python.exe -m tests.integration.compras_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
 .\.venv\Scripts\python.exe -m tests.integration.estoque_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
 ```
 
 Para validar pela interface em banco descartável, registre um orçamento com dois itens e confira a sugestão ou ausência de custo. Confirme o pedido e confira que saldos e títulos só mudam no faturamento. Use dois itens no mesmo produto e local para conferir a soma solicitada. Abra o comprovante como funcionário. Cancele a venda como gestor e confira o saldo devolvido, o título cancelado, os dados de auditoria e a marca de cancelamento no comprovante.
+
+## Ordens de Serviço
+
+Funcionários podem pesquisar, consultar a trilha de atendimento e baixar o documento comercial em HTML. Gestores e administradores operam o fluxo completo. A atribuição como técnico mantém as permissões do perfil cadastrado.
+
+`aberta → em_diagnostico → aguardando_aprovacao → em_execucao → concluida → entregue`
+
+1. Abra uma OS com cliente ativo, equipamento e problema relatado. Série, técnico e diagnóstico podem ser preenchidos conforme a etapa. A abertura aceita uma OS sem itens e registra o operador autenticado e a data do banco.
+2. Inicie o diagnóstico, salve o técnico ativo e o diagnóstico. Monte o orçamento com peças e serviços ativos. Confira os preços de referência, custos unitários e descontos totais por item. A sugestão para peças usa a última aquisição válida com desconto. Sem referência, informe o custo. Para serviços, informe a estimativa operacional, inclusive zero quando aplicável.
+3. Envie para aprovação para gravar definitivamente os itens. Em caso de rejeição ou alteração comercial, cancele com justificativa e abra outra OS. Confirme a aprovação comunicada pelo cliente para iniciar a execução.
+4. Na conclusão, selecione um local por peça e confira o saldo agregado. Uma OS só de serviços dispensa locais. Informe o vencimento se o total for positivo. A mesma transação reconhece o consumo das peças, gera uma conta a receber quando aplicável e registra a conclusão. Esta versão usa conferência na conclusão e trabalha com consumo integral.
+5. Confirme a entrega com ou sem saldo financeiro aberto. Até a entrega, o cancelamento exige justificativa e confirmação. Se houver peças consumidas, confirme que voltaram fisicamente em condição de retornar ao estoque. O cancelamento de uma OS concluída exige título único compatível com o total positivo ou ausência de título quando o total é zero. Divergências precisam de revisão. Recebimentos efetivos precisam ser estornados antes.
+
+O documento comercial está disponível em cada etapa e pode ser impresso a partir do HTML baixado. Mostra os valores históricos e usa os nomes dos cadastros atuais. Consulte os [contratos de integração, auditoria e BI](docs/modelo_dados.md#módulo-de-ordens-de-serviço).
+
+### Aplicação manual
+
+Em instalação existente, execute os scripts como administrador dos objetos na ordem abaixo.
+
+1. [ordens_servico_migracao_proposta.sql](database/ordens_servico_migracao_proposta.sql) corrige a abertura, cria o histórico e acrescenta a auditoria de cancelamento.
+2. [ordens_servico_permissoes.sql](database/ordens_servico_permissoes.sql) aplica as permissões da aplicação às três tabelas de OS.
+3. [ordens_servico_verificar_permissoes.sql](database/ordens_servico_verificar_permissoes.sql) mostra privilégios efetivos por papel, tabela e coluna, além de bloqueios, sequência e integração com Estoque e Financeiro. O script aborta em caso de incompatibilidade.
+
+Em instalação nova, execute [schema.sql](database/schema.sql), configure o papel `rauvotech_app`, execute [permissions.sql](database/permissions.sql) e rode o script de verificação. A migração avulsa preserva OS anteriores com lacunas de histórico ou de auditoria.
+
+### Testes de Ordens de Serviço
+
+```powershell
+.\.venv\Scripts\python.exe -m tests.executar_unitarios
+.\.venv\Scripts\python.exe -m tests.integration.ordens_servico_concorrencia --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
+```
+
+A integração cria um cluster em `127.0.0.1` e testa instalação nova, migração, permissões, rollback, estornos e disputa de estoque entre OS e entre OS e Vendas.
+
+Para validar pela interface em ambiente local descartável, abra uma OS mista. Confira que orçamento e aprovação preservam os saldos. Conclua com dois itens da mesma peça no mesmo local e confira se a baixa corresponde à soma. Confira título, histórico e comprovante. Entregue uma OS com valor pendente e cancele outra após confirmar a recuperação das peças. Confira os estornos nos locais originais. Repita com uma OS apenas de serviços e valor zero. Entre como funcionário e confira a consulta e o download.
