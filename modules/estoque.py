@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+from modules.apresentacao import data, texto
 from services import estoque
 
 
@@ -42,6 +43,7 @@ def _selecionar_produto(registros, chave, *, opcional=False):
 
 
 def _saldos(usuario, chave):
+    st.subheader("Filtros")
     busca = st.text_input("Pesquisar nome, SKU ou categoria", key=f"{chave}:busca")
     filtro, situacao = st.columns(2)
     criticos = filtro.checkbox("Somente no limite ou abaixo do mínimo")
@@ -49,6 +51,7 @@ def _saldos(usuario, chave):
     pagina = _pagina(chave, (busca, criticos, ativos))
     registros = estoque.listar_saldos(usuario, busca, criticos=criticos, ativos=ativos,
                                       deslocamento=pagina * POR_PAGINA)
+    st.subheader("Resultados")
     if registros:
         st.dataframe([
             {"SKU": item["sku"], "Produto": item["nome"], "Categoria": item["categoria"],
@@ -59,7 +62,7 @@ def _saldos(usuario, chave):
             for item in registros[:POR_PAGINA]
         ], hide_index=True, width="stretch")
     else:
-        st.info("Nenhum produto encontrado nesta página.")
+        st.info("Nenhum produto encontrado com os filtros atuais.")
     _navegar(chave, pagina, len(registros))
     if registros:
         produto_id = _selecionar_produto(registros, f"{chave}:produto")
@@ -82,6 +85,7 @@ def _origem(item):
 
 
 def _historico(usuario, chave):
+    st.subheader("Filtros")
     busca = st.text_input("Pesquisar produto para filtrar o histórico", key=f"{chave}:busca")
     produto_id = None
     if busca.strip():
@@ -95,19 +99,21 @@ def _historico(usuario, chave):
             return
     pagina = _pagina(chave, produto_id)
     registros = estoque.listar_historico(usuario, produto_id, deslocamento=pagina * POR_PAGINA)
+    st.subheader("Resultados")
     if registros:
         st.dataframe([
             {"ID": item["id"], "Produto": _rotulo_produto({**item, "id": item["produto_id"]}),
              "Localização": item["localizacao"], "Tipo": TIPOS[item["tipo"]], "Quantidade": item["quantidade"],
-             "Contagem física": item["quantidade_contada"], "Origem": _origem(item), "Motivo": item["motivo"],
+             "Contagem física": texto(item["quantidade_contada"]), "Origem": _origem(item),
+             "Motivo": texto(item["motivo"]),
              "Responsável": f"{item['responsavel']} · #{item['usuario_id']}",
-             "Ocorrência": item["ocorrida_em"].isoformat(sep=" ", timespec="seconds"),
-             "Registro": item["registrada_em"].isoformat(sep=" ", timespec="seconds"),
+             "Ocorrência": data(item["ocorrida_em"], horario=True, segundos=True, exibir_fuso=True),
+             "Registro": data(item["registrada_em"], horario=True, segundos=True, exibir_fuso=True),
              "Estornada": "Sim" if item["estornada"] else "Não"}
             for item in registros[:POR_PAGINA]
         ], hide_index=True, width="stretch")
     else:
-        st.info("Nenhuma movimentação encontrada nesta página.")
+        st.info("Nenhuma movimentação encontrada com os filtros atuais.")
     _navegar(chave, pagina, len(registros))
     if estoque.pode(usuario, movimentar=True):
         _estorno(usuario, chave, registros[:POR_PAGINA])
@@ -121,7 +127,7 @@ def _estorno(usuario, chave, registros):
         return
     with st.expander("Estornar ajuste"):
         movimento_id = st.selectbox("Ajuste original", list(elegiveis), format_func=elegiveis.__getitem__,
-                                    index=None, key=f"{chave}:estorno")
+                                    index=None, key=f"{chave}:estorno", placeholder="Selecione um ajuste")
         if movimento_id is None:
             return
         with st.form(f"{chave}:estorno:{movimento_id}", enter_to_submit=False):
@@ -150,7 +156,8 @@ def _movimentar(usuario, chave, *, inventario):
         return
     locais = estoque.listar_locais(usuario, produto_id)
     local_existente = st.selectbox("Localização já registrada", [item["localizacao"] for item in locais],
-                                   index=None, key=f"{chave}:{produto_id}:local_existente")
+                                   index=None, key=f"{chave}:{produto_id}:local_existente",
+                                   placeholder="Selecione uma localização" if locais else "Nenhuma localização cadastrada")
     codigo = local_existente
     if codigo is None:
         codigo = st.text_input("Código de outra localização", key=f"{chave}:{produto_id}:local",

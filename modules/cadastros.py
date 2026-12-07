@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+from modules.apresentacao import moeda, texto
 from services import cadastros
 from services.autorizacao import UsuarioAutorizado
 
@@ -124,16 +125,16 @@ def _rotulo(registro):
 def _linha(entidade, registro, categorias):
     linha = {"ID": registro["id"], "Nome": registro["nome"]}
     if entidade in ("clientes", "fornecedores"):
-        linha.update(Documento=registro["documento"], Telefone=registro["telefone"])
-        linha["E-mail"] = registro["email"]
+        linha.update(Documento=texto(registro["documento"]), Telefone=texto(registro["telefone"]))
+        linha["E-mail"] = texto(registro["email"])
     elif entidade == "produtos":
         categoria = categorias.get(registro["categoria_id"])
         linha.update(SKU=registro["sku"], Categoria=_rotulo_categoria(categoria) if categoria else str(registro["categoria_id"]))
-        linha["Preço de venda"] = f"R$ {registro['preco_venda']:.2f}".replace(".", ",")
+        linha["Preço de venda"] = moeda(registro["preco_venda"])
         linha["Estoque mínimo"] = registro["estoque_minimo"]
     elif entidade == "servicos":
-        linha["Descrição"] = registro["descricao"]
-        linha["Preço"] = f"R$ {registro['preco']:.2f}".replace(".", ",")
+        linha["Descrição"] = texto(registro["descricao"])
+        linha["Preço"] = moeda(registro["preco"])
     linha["Situação"] = "Ativo" if registro["ativo"] else "Inativo"
     return linha
 
@@ -159,6 +160,7 @@ def mostrar_cadastros(usuario: UsuarioAutorizado):
         if cadastros.pode(usuario, "criar"):
             _novo(usuario, entidade, categorias, chave)
 
+        st.subheader("Filtros")
         busca_col, situacao_col = st.columns([3, 1])
         busca = busca_col.text_input("Pesquisar", key=f"{chave}:busca")
         situacoes = {"Todas": None, "Ativos": True, "Inativos": False}
@@ -175,11 +177,12 @@ def mostrar_cadastros(usuario: UsuarioAutorizado):
         st.error(str(erro))
         return
 
+    st.subheader("Resultados")
     if registros:
         st.dataframe([_linha(entidade, registro, categorias) for registro in registros[:POR_PAGINA]],
                      hide_index=True, width="stretch")
     else:
-        st.info("Nenhum registro encontrado nesta página.")
+        st.info("Nenhum registro encontrado com os filtros atuais.")
 
     if pagina or len(registros) > POR_PAGINA:
         anterior, numero, proxima = st.columns([1, 2, 1])
@@ -196,6 +199,7 @@ def mostrar_cadastros(usuario: UsuarioAutorizado):
                                    key=f"{chave}:registro", placeholder="Selecione um registro")
         if selecionado in opcoes:
             registro = opcoes[selecionado]
+            st.subheader("Detalhes do registro")
             st.caption(f"Criado em {registro['criado_em']:%d/%m/%Y %H:%M %Z} · "
                        f"Atualizado em {registro['atualizado_em']:%d/%m/%Y %H:%M %Z}")
             if cadastros.pode(usuario, "editar"):

@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+from modules.apresentacao import data, moeda as _moeda, texto
 from services import cadastros, financeiro
 
 
@@ -17,14 +18,8 @@ CAIXA = {
 }
 
 
-def _moeda(valor):
-    return f"R$ {valor:,.2f}".translate(str.maketrans(",.", ".,"))
-
-
 def _data(valor, horario=False):
-    if valor is None:
-        return "—"
-    return valor.astimezone(financeiro.FUSO).strftime("%d/%m/%Y %H:%M:%S" if horario else "%d/%m/%Y")
+    return data(valor, horario=horario, segundos=True, fuso=financeiro.FUSO)
 
 
 def _opcao(rotulo, opcoes):
@@ -86,14 +81,14 @@ def _documento(linha):
 def _conta(titulo):
     return {
         "Título": titulo["id"], "Descrição": titulo["descricao"], "Tipo": financeiro.TIPOS[titulo["tipo"]],
-        "Origem e documento": _documento(titulo), "Cliente ou fornecedor": titulo["contraparte"] or "—",
+        "Origem e documento": _documento(titulo), "Cliente ou fornecedor": texto(titulo["contraparte"]),
         "Valor original": _moeda(titulo["valor"]), "Liquidado líquido": _moeda(titulo["liquidado"]),
         "Pendente": _moeda(titulo["pendente"]), "Situação financeira": financeiro.SITUACOES[titulo["situacao"]],
-        "Situação do vencimento": titulo["vencimento"] or "—", "Competência": _data(titulo["competencia_em"]),
+        "Situação do vencimento": texto(titulo["vencimento"]), "Competência": _data(titulo["competencia_em"]),
         "Vencimento": _data(titulo["vencimento_em"]), "Registro": _data(titulo["criado_em"], True),
-        "Responsável": titulo["responsavel"], "Cancelado em": _data(titulo["cancelado_em"], True),
-        "Cancelado por": titulo["responsavel_cancelamento"] or "—",
-        "Motivo do cancelamento": titulo["motivo_cancelamento"] or "—",
+        "Responsável": texto(titulo["responsavel"]), "Cancelado em": _data(titulo["cancelado_em"], True),
+        "Cancelado por": texto(titulo["responsavel_cancelamento"]),
+        "Motivo do cancelamento": texto(titulo["motivo_cancelamento"]),
     }
 
 
@@ -102,10 +97,10 @@ def _movimento(linha):
         "Movimento": linha["id"], "Título": linha["lancamento_id"], "Origem e documento": _documento(linha),
         "Descrição": linha["descricao"], "Tipo": financeiro.TIPOS[linha["tipo"]],
         "Natureza": financeiro.NATUREZAS[linha["natureza"]], "Valor": _moeda(linha["valor"]),
-        "Efeito no caixa": _moeda(linha["efeito_caixa"]), "Meio": linha["meio"],
+        "Efeito no caixa": _moeda(linha["efeito_caixa"]), "Meio": texto(linha["meio"]),
         "Ocorrência": _data(linha["ocorrida_em"], True), "Registro": _data(linha["registrada_em"], True),
-        "Responsável": linha["responsavel"], "Motivo": linha["motivo"] or "—",
-        "Movimento original": str(linha["estorno_de_id"] or "—"), "Estornado por": str(linha["estornado_por"] or "—"),
+        "Responsável": texto(linha["responsavel"]), "Motivo": texto(linha["motivo"]),
+        "Movimento original": texto(linha["estorno_de_id"]), "Estornado por": texto(linha["estornado_por"]),
     }
 
 
@@ -136,6 +131,7 @@ def _operacoes(usuario, titulo, movimentos):
     }
     if elegiveis:
         with st.form(f"{chave}_estornar"):
+            st.subheader("Estorno de liquidação")
             original = st.selectbox("Liquidação desta página", elegiveis, format_func=elegiveis.get,
                                     index=None, placeholder="Selecione a liquidação")
             motivo = st.text_area("Justificativa do estorno")
@@ -151,6 +147,7 @@ def _operacoes(usuario, titulo, movimentos):
         st.info("Estorne as liquidações efetivas antes de cancelar o lançamento.")
     else:
         with st.form(f"{chave}_cancelar"):
+            st.subheader("Cancelamento de lançamento")
             motivo = st.text_area("Motivo do cancelamento")
             confirmado = st.checkbox("Confirmo o cancelamento deste lançamento avulso")
             if st.form_submit_button("Cancelar lançamento"):
@@ -170,8 +167,9 @@ def _contas(usuario, tipo):
             vencidos=st.checkbox("Somente vencidos"), cancelados=st.checkbox("Incluir cancelados"),
         )
     linhas = _paginada(lambda **dados: financeiro.listar(usuario, **dados), chave, filtros)
+    st.subheader("Resultados")
     if not linhas:
-        st.info("Nenhum título encontrado.")
+        st.info("Nenhum título encontrado com os filtros atuais.")
         return
     st.dataframe([_conta(linha) for linha in linhas], hide_index=True)
     opcoes = {linha["id"]: f"#{linha['id']} · {linha['descricao']}" for linha in linhas}
@@ -185,7 +183,8 @@ def _contas(usuario, tipo):
     titulo, movimentos = financeiro.consultar_detalhe(
         usuario, selecionado, limite=PAGINA + 1, deslocamento=pagina * PAGINA,
     )
-    st.dataframe([{"Campo": k, "Valor": str(v)} for k, v in _conta(titulo).items()], hide_index=True)
+    st.subheader(f"Título #{selecionado}")
+    st.dataframe([{"Campo": k, "Valor": texto(v)} for k, v in _conta(titulo).items()], hide_index=True)
     if titulo["situacao"] == "inconsistente":
         st.error("Histórico financeiro inconsistente. Solicite a revisão do título.")
     st.subheader("Histórico do título")
@@ -207,10 +206,11 @@ def _historico(usuario):
             origem=_opcao("Origem", financeiro.ORIGENS), busca=st.text_input("Título, documento ou descrição"),
         )
     linhas = _paginada(lambda **dados: financeiro.listar_movimentos(usuario, **dados), "fin_movimentos", filtros)
+    st.subheader("Resultados")
     if linhas:
         st.dataframe([_movimento(linha) for linha in linhas], hide_index=True)
     else:
-        st.info("Nenhuma movimentação encontrada.")
+        st.info("Nenhuma movimentação encontrada com os filtros atuais.")
 
 
 def _novo(usuario):

@@ -54,6 +54,18 @@ class TestComprasInterface(unittest.TestCase):
         self.receber.assert_not_called()
         self.cancelar.assert_not_called()
 
+    def test_consulta_exibe_data_moeda_e_ausencia_em_portugues(self):
+        self.compra.update(criada_em=datetime(2026, 12, 3, 15, tzinfo=UTC),
+                           total=Decimal("1234.56"), referencia_documento=None)
+        app = self.abrir("funcionario")
+
+        linha = app.dataframe[0].value.iloc[0]
+        self.assertEqual(linha["Criação"], "03/12/2026 12:00")
+        self.assertEqual(linha["Total"], "R$ 1.234,56")
+        self.assertEqual(linha["Documento"], "—")
+        self.assertEqual(app.selectbox(key="compras:7:compra").proto.placeholder, "Selecione uma compra")
+        self.assertEqual(app.date_input(key="compras:7:inicio").proto.format, "DD/MM/YYYY")
+
     def test_gestor_recebe_so_ao_confirmar(self):
         app = self.abrir("gestor")
         self.selecionar(app)

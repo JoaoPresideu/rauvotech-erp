@@ -2,16 +2,12 @@
 
 import streamlit as st
 
+from modules.apresentacao import data, linhas_tabela, moeda as _moeda
 from services import cadastros, compras, estoque
 
 
-def _moeda(valor):
-    return f"R$ {valor:,.2f}".translate(str.maketrans(".,", ",."))
-
-
 def _tabela(linhas, campos):
-    st.dataframe([{rotulo: linha.get(campo) for campo, rotulo in campos.items()} for linha in linhas],
-                 hide_index=True, width="stretch")
+    st.dataframe(linhas_tabela(linhas, campos, fuso=compras.FUSO), hide_index=True, width="stretch")
 
 
 def _selecionar_cadastro(usuario, entidade, rotulo, chave):
@@ -20,7 +16,8 @@ def _selecionar_cadastro(usuario, entidade, rotulo, chave):
     nomes = {linha["id"]: f"{linha['nome']} ({linha.get('sku') or linha['id']})" for linha in linhas[:50]}
     if len(linhas) > 50:
         st.caption("Mostrando os primeiros 50 resultados. Refine a pesquisa para encontrar outros registros.")
-    return st.selectbox(rotulo, list(nomes), format_func=nomes.__getitem__, index=None, key=chave)
+    return st.selectbox(rotulo, list(nomes), format_func=nomes.__getitem__, index=None, key=chave,
+                        placeholder=f"Selecione um {rotulo.lower()}" if nomes else "Nenhum registro disponível")
 
 
 def _nova(usuario, chave):
@@ -38,7 +35,7 @@ def _nova(usuario, chave):
     if not itens:
         return
     _tabela(
-        [dict(vars(item), total=_moeda(item.total)) for item in itens],
+        [dict(vars(item), total=item.total) for item in itens],
         {"produto_id": "Produto (ID)", "quantidade": "Quantidade", "custo_unitario": "Custo unitário",
          "desconto": "Desconto", "total": "Total"},
     )
@@ -60,13 +57,13 @@ def _detalhes(compra):
     st.subheader(f"Compra #{compra['id']}")
     fornecedor = compra["fornecedor"] + (" (inativo)" if compra.get("fornecedor_ativo") is False else "")
     st.write(fornecedor, compras.SITUACOES[compra["situacao"]], _moeda(compra["total"]))
-    st.write(f"Registrada por {compra['responsavel']} em {compra['criada_em']:%d/%m/%Y %H:%M %z}")
+    st.caption(f"Registrada por {compra['responsavel']} em {data(compra['criada_em'], horario=True, fuso=compras.FUSO)}")
     if compra["referencia_documento"]:
         st.write(f"Documento {compra['referencia_documento']}")
     if compra["recebida_em"]:
-        st.write(f"Recebimento concluído em {compra['recebida_em']:%d/%m/%Y %H:%M %z}")
+        st.write(f"Recebimento concluído em {data(compra['recebida_em'], horario=True, fuso=compras.FUSO)}")
     if compra["cancelada_em"]:
-        st.write(f"Cancelada em {compra['cancelada_em']:%d/%m/%Y %H:%M %z}")
+        st.write(f"Cancelada em {data(compra['cancelada_em'], horario=True, fuso=compras.FUSO)}")
         if compra.get("responsavel_cancelamento"):
             st.write(f"Responsável {compra['responsavel_cancelamento']}")
             st.write(compra["motivo_cancelamento"])
@@ -127,7 +124,8 @@ def _operacoes(usuario, compra, chave):
             st.write(f"Valor líquido do recebimento {_moeda(valor)}")
             with st.form(f"{chave}:receber"):
                 localizacao = st.text_input("Localização de recebimento")
-                vencimento = st.date_input("Vencimento da conta a pagar", value=None, disabled=valor == 0)
+                vencimento = st.date_input("Vencimento da conta a pagar", value=None, format="DD/MM/YYYY",
+                                           disabled=valor == 0)
                 receber = st.form_submit_button("Confirmar recebimento")
             if receber:
                 compras.receber(usuario, compra_id, revisao, quantidades, localizacao, vencimento)
@@ -144,12 +142,13 @@ def _operacoes(usuario, compra, chave):
 
 
 def _consultar(usuario, chave, gravar):
+    st.subheader("Filtros")
     busca = st.text_input("Pesquisar por ID, fornecedor ou documento", key=f"{chave}:busca")
     situacao = st.selectbox("Situação", [None, *compras.SITUACOES], key=f"{chave}:situacao",
                             format_func=lambda valor: compras.SITUACOES.get(valor, "Todas"))
     col_inicio, col_fim = st.columns(2)
-    inicio = col_inicio.date_input("Criada a partir de", value=None, key=f"{chave}:inicio")
-    fim = col_fim.date_input("Criada até", value=None, key=f"{chave}:fim")
+    inicio = col_inicio.date_input("Criada a partir de", value=None, format="DD/MM/YYYY", key=f"{chave}:inicio")
+    fim = col_fim.date_input("Criada até", value=None, format="DD/MM/YYYY", key=f"{chave}:fim")
     filtros = (busca, situacao, inicio, fim)
     if st.session_state.get(f"{chave}:filtros") != filtros:
         st.session_state[f"{chave}:pagina"] = 0
@@ -157,6 +156,7 @@ def _consultar(usuario, chave, gravar):
     pagina = st.session_state[f"{chave}:pagina"]
     linhas = compras.listar(usuario, busca, situacao=situacao, inicio=inicio, fim=fim,
                             deslocamento=25 * pagina)
+    st.subheader("Resultados")
     anterior, status, proxima = st.columns(3)
     anterior.button("Anterior", disabled=pagina == 0, key=f"{chave}:anterior",
                     on_click=st.session_state.__setitem__, args=(f"{chave}:pagina", pagina - 1))
@@ -164,7 +164,7 @@ def _consultar(usuario, chave, gravar):
     proxima.button("Próxima", disabled=len(linhas) <= 25, key=f"{chave}:proxima",
                    on_click=st.session_state.__setitem__, args=(f"{chave}:pagina", pagina + 1))
     if not linhas:
-        st.info("Nenhuma compra encontrada.")
+        st.info("Nenhuma compra encontrada com os filtros atuais.")
         return
 
     _tabela([dict(linha, situacao=compras.SITUACOES[linha["situacao"]]) for linha in linhas[:25]], {
@@ -173,7 +173,7 @@ def _consultar(usuario, chave, gravar):
     })
     nomes = {linha["id"]: f"#{linha['id']} · {linha['fornecedor']}" for linha in linhas[:25]}
     selecionada = st.selectbox("Consultar detalhes", list(nomes), format_func=nomes.__getitem__,
-                               index=None, key=f"{chave}:compra")
+                               index=None, key=f"{chave}:compra", placeholder="Selecione uma compra")
     if selecionada is not None:
         compra = compras.consultar(usuario, selecionada)
         _detalhes(compra)

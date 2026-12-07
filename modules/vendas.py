@@ -4,6 +4,7 @@ from html import escape
 
 import streamlit as st
 
+from modules.apresentacao import data, linhas_tabela, moeda as _moeda
 from services import cadastros, estoque, vendas
 
 
@@ -11,30 +12,15 @@ _ITENS_COMERCIAIS = {"produto": "Produto", "sku": "SKU", "quantidade": "Quantida
                     "preco_unitario": "Preço unitário", "desconto": "Desconto", "total": "Total líquido"}
 
 
-def _moeda(valor):
-    return f"R$ {valor:,.2f}".translate(str.maketrans(".,", ",."))
-
-
 def _data(valor):
-    if valor is None:
-        return "—"
-    return valor.astimezone(vendas.FUSO).strftime("%d/%m/%Y %H:%M")
+    return data(valor, horario=True, fuso=vendas.FUSO)
 
 
-def _tabela(linhas, campos):
-    dados = []
-    for linha in linhas:
-        registro = {}
-        for campo, rotulo in campos.items():
-            valor = linha.get(campo)
-            if valor is not None:
-                if campo.endswith("_em"):
-                    valor = _data(valor)
-                elif campo in ("preco_unitario", "custo_unitario", "desconto", "total", "valor", "liquidado"):
-                    valor = _moeda(valor)
-            registro[rotulo] = valor
-        dados.append(registro)
-    st.dataframe(dados, hide_index=True, width="stretch")
+def _tabela(linhas, campos, *, vazio=None):
+    if not linhas and vazio is not None:
+        st.info(vazio)
+        return
+    st.dataframe(linhas_tabela(linhas, campos, fuso=vendas.FUSO), hide_index=True, width="stretch")
 
 
 def _identificacao_comprovante(venda):
@@ -103,7 +89,8 @@ def _cadastro(usuario, entidade, rotulo, chave):
         st.caption("Mostrando os primeiros 50 resultados. Refine a pesquisa para encontrar outros registros.")
     por_id = {linha["id"]: linha for linha in linhas[:50]}
     nomes = {id_: f"{linha['nome']} ({linha.get('sku') or id_})" for id_, linha in por_id.items()}
-    id_ = st.selectbox(rotulo, list(por_id), format_func=nomes.__getitem__, index=None, key=chave)
+    id_ = st.selectbox(rotulo, list(por_id), format_func=nomes.__getitem__, index=None, key=chave,
+                       placeholder=f"Selecione um {rotulo.lower()}" if nomes else "Nenhum registro disponível")
     return por_id.get(id_)
 
 
@@ -198,6 +185,7 @@ def _faturamento(usuario, venda, chave):
         locais[item["id"]] = st.selectbox(
             f"{nomes[item['produto_id']]} · item #{item['id']} · {item['quantidade']} un.",
             list(saldos), index=None, format_func=lambda local, saldos=saldos: f"{local} · {saldos[local]} un.",
+            placeholder="Selecione uma localização" if saldos else "Nenhuma localização disponível",
             key=f"{chave}:local:{item['id']}",
         )
     chave_conferencia = f"{chave}:conferencia"
@@ -255,6 +243,7 @@ def _sucesso(chave, mensagem):
 
 
 def _consultar(usuario, chave, gravar):
+    st.subheader("Filtros")
     busca = st.text_input("Pesquisar por ID, cliente ou referência de faturamento", key=f"{chave}:busca")
     situacao = st.selectbox("Situação", [None, *vendas.SITUACOES], key=f"{chave}:situacao",
                             format_func=lambda valor: vendas.SITUACOES.get(valor, "Todas"))
@@ -268,6 +257,7 @@ def _consultar(usuario, chave, gravar):
         estado[f"{chave}:filtros"] = filtros
     pagina = estado[f"{chave}:pagina"]
     linhas = vendas.listar(usuario, busca, situacao=situacao, inicio=inicio, fim=fim, deslocamento=25 * pagina)
+    st.subheader("Resultados")
     anterior, status, proxima = st.columns(3)
     anterior.button("Anterior", disabled=pagina == 0, key=f"{chave}:anterior",
                     on_click=estado.__setitem__, args=(f"{chave}:pagina", pagina - 1))
@@ -275,7 +265,7 @@ def _consultar(usuario, chave, gravar):
     proxima.button("Próxima", disabled=len(linhas) <= 25, key=f"{chave}:proxima",
                    on_click=estado.__setitem__, args=(f"{chave}:pagina", pagina + 1))
     if not linhas:
-        st.info("Nenhuma venda encontrada.")
+        st.info("Nenhuma venda encontrada com os filtros atuais.")
         return
     _tabela([dict(linha, situacao=vendas.SITUACOES[linha["situacao"]],
                   cliente=linha["cliente"] or "Sem cliente identificado") for linha in linhas[:25]],
@@ -283,7 +273,7 @@ def _consultar(usuario, chave, gravar):
              "referencia_faturamento": "Referência"})
     nomes = {linha["id"]: f"#{linha['id']} · {linha['cliente'] or 'Sem cliente identificado'}" for linha in linhas[:25]}
     id_ = st.selectbox("Consultar detalhes", list(nomes), format_func=nomes.__getitem__,
-                       index=None, key=f"{chave}:venda")
+                       index=None, key=f"{chave}:venda", placeholder="Selecione uma venda")
     if id_ is not None:
         venda = vendas.consultar(usuario, id_)
         _detalhes(venda)

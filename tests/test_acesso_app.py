@@ -3,7 +3,9 @@ import runpy
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
+
+from streamlit.testing.v1 import AppTest
 
 from database.usuarios import ConsultaUsuarioErro
 from services.autorizacao import UsuarioAutorizado
@@ -94,3 +96,35 @@ class TestAcessoApp(unittest.TestCase):
         self.st.button.return_value = True
         self.verificar_bloqueio()
         self.st.logout.assert_called_once_with()
+
+    def test_inicio_exibe_atalhos_para_as_mesmas_paginas_do_menu(self):
+        self.autorizar.return_value = UsuarioAutorizado(42, "Nome de teste", "gestor")
+        paginas = [MagicMock() for _ in range(7)]
+        self.st.Page.side_effect = paginas
+        self.st.columns.side_effect = [[MagicMock() for _ in range(3)] for _ in range(2)]
+        self.st.navigation.return_value.run.side_effect = lambda: self.st.Page.call_args_list[0].args[0]()
+
+        self.executar_app()
+
+        self.autorizar.assert_called_once()
+        self.st.navigation.assert_called_once_with(paginas)
+        self.st.header.assert_any_call("Módulos do sistema")
+        self.assertEqual(self.st.columns.call_args_list, [call(3), call(3)])
+        self.assertEqual(self.st.page_link.call_args_list,
+                         [call(pagina, width="stretch") for pagina in paginas[1:]])
+
+
+class TestApresentacaoApp(unittest.TestCase):
+    def test_inicio_renderiza_banner_e_links_nativos(self):
+        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"))
+        identidade = MagicMock()
+        identidade.to_dict.return_value = {"is_logged_in": True}
+        usuario = UsuarioAutorizado(42, "Usuário de teste", "gestor")
+
+        with (patch("streamlit.user", identidade),
+              patch("services.autorizacao.autorizar_usuario", return_value=usuario)):
+            app.run()
+
+        self.assertFalse(app.exception)
+        self.assertTrue(any("Boas-vindas ao RauvoTech ERP" in elemento.proto.body for elemento in app.get("html")))
+        self.assertEqual(len(app.get("page_link")), 6)

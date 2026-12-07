@@ -4,6 +4,7 @@ from html import escape
 
 import streamlit as st
 
+from modules.apresentacao import texto
 from modules.vendas import _cadastro, _data, _moeda, _tabela
 from services import cadastros, estoque, ordens_servico as os
 
@@ -33,7 +34,7 @@ def _identificacao(ordem):
     if ordem["situacao"] == "cancelada":
         campos["Cancelada por"] = ordem["responsavel_cancelamento"]
         campos["Justificativa"] = ordem["motivo_cancelamento"]
-    return {rotulo: valor or "—" for rotulo, valor in campos.items()}
+    return {rotulo: texto(valor) for rotulo, valor in campos.items()}
 
 
 def _tipo_documento(ordem):
@@ -111,13 +112,14 @@ def _detalhes(ordem, chave, gravar):
                       situacao_nova=os.SITUACOES[h["situacao_nova"]], observacao=h["observacao"] or "—")
                  for h in ordem["historico"]],
                 {"situacao_anterior": "De", "situacao_nova": "Para", "ocorrida_em": "Data",
-                 "responsavel": "Responsável", "observacao": "Observação"})
+                 "responsavel": "Responsável", "observacao": "Observação"},
+                vazio="Nenhuma mudança de situação registrada.")
     with st.expander("Movimentações de estoque"):
         _tabela([dict(m, estorno_de_id=str(m["estorno_de_id"] or "—"), motivo=m["motivo"] or "—")
                  for m in ordem["movimentos"]],
                 {"id": "Movimento", "produto_id": "Produto", "tipo": "Tipo", "quantidade": "Quantidade",
                  "localizacao": "Localização", "estorno_de_id": "Estorno de", "responsavel": "Responsável",
-                 "ocorrida_em": "Data", "motivo": "Motivo"})
+                 "ocorrida_em": "Data", "motivo": "Motivo"}, vazio="Nenhuma movimentação registrada.")
     with st.expander("Contas a receber"):
         titulos = [dict(t, total=max(t["valor"] - t["liquidado"], 0) if t["cancelado_em"] is None else 0,
                         responsavel_cancelamento=t["responsavel_cancelamento"] or "—",
@@ -126,7 +128,8 @@ def _detalhes(ordem, chave, gravar):
         _tabela(titulos, {"id": "Título", "valor": "Valor", "liquidado": "Recebido", "total": "Pendente",
                           "competencia_em": "Competência", "vencimento_em": "Vencimento",
                           "responsavel": "Responsável", "cancelado_em": "Cancelamento",
-                          "responsavel_cancelamento": "Cancelado por", "motivo_cancelamento": "Justificativa"})
+                          "responsavel_cancelamento": "Cancelado por", "motivo_cancelamento": "Justificativa"},
+                vazio="Nenhum título vinculado.")
     with st.expander("Comprovante comercial"):
         st.write(_tipo_documento(ordem))
         st.caption("Documento comercial não fiscal. Os nomes são obtidos dos cadastros atuais.")
@@ -179,7 +182,8 @@ def _orcamento(usuario, ordem, chave, rascunho):
                     dict(_ITENS, custo_unitario="Custo unitário"))
             st.write(f"Total do rascunho {_moeda(sum(i.total for i, _, _ in itens))}")
             remover = st.selectbox("Item a remover", range(len(itens)), index=None, key=f"{chave}:item-remover",
-                                   format_func=lambda i: f"{i + 1}. {itens[i][1]}")
+                                   format_func=lambda i: f"{i + 1}. {itens[i][1]}",
+                                   placeholder="Selecione um item do rascunho")
             if st.button("Remover item", key=f"{chave}:remover", disabled=remover is None):
                 itens.pop(remover)
                 st.rerun()
@@ -204,6 +208,7 @@ def _conclusao(usuario, ordem, chave):
             locais[item["id"]] = st.selectbox(
                 f"{item['nome']} · item #{item['id']} · {item['quantidade']} un.", list(saldos), index=None,
                 format_func=lambda local, saldos=saldos: f"{local} · {saldos[local]} un.",
+                placeholder="Selecione uma localização" if saldos else "Nenhuma localização disponível",
                 key=f"{chave}:local:{item['id']}",
             )
         if not pecas:
@@ -295,6 +300,7 @@ def _operacoes(usuario, ordem, chave):
 
 
 def _consultar(usuario, chave, gravar):
+    st.subheader("Filtros")
     busca = st.text_input("Pesquisar por ID, cliente, equipamento ou número de série", key=f"{chave}:busca")
     situacao = st.selectbox("Situação", [None, *os.SITUACOES], key=f"{chave}:situacao",
                             format_func=lambda valor: os.SITUACOES.get(valor, "Todas"))
@@ -308,6 +314,7 @@ def _consultar(usuario, chave, gravar):
         estado[f"{chave}:filtros"] = filtros
     pagina = estado[f"{chave}:pagina"]
     linhas = os.listar(usuario, busca, situacao=situacao, inicio=inicio, fim=fim, deslocamento=25 * pagina)
+    st.subheader("Resultados")
     anterior, status, proxima = st.columns(3)
     anterior.button("Anterior", disabled=pagina == 0, key=f"{chave}:anterior",
                     on_click=estado.__setitem__, args=(f"{chave}:pagina", pagina - 1))
@@ -315,14 +322,15 @@ def _consultar(usuario, chave, gravar):
     proxima.button("Próxima", disabled=len(linhas) <= 25, key=f"{chave}:proxima",
                    on_click=estado.__setitem__, args=(f"{chave}:pagina", pagina + 1))
     if not linhas:
-        st.info("Nenhuma ordem de serviço encontrada.")
+        st.info("Nenhuma ordem de serviço encontrada com os filtros atuais.")
         return None
     _tabela([dict(l, situacao=os.SITUACOES[l["situacao"]], numero_serie=l["numero_serie"] or "—")
              for l in linhas[:25]],
             {"id": "OS", "cliente": "Cliente", "equipamento": "Equipamento", "numero_serie": "Série",
              "situacao": "Situação", "aberta_em": "Abertura", "total": "Total"})
     nomes = {l["id"]: f"#{l['id']} · {l['cliente']} · {l['equipamento']}" for l in linhas[:25]}
-    id_ = st.selectbox("Consultar detalhes", list(nomes), index=None, format_func=nomes.__getitem__, key=f"{chave}:os")
+    id_ = st.selectbox("Consultar detalhes", list(nomes), index=None, format_func=nomes.__getitem__,
+                       key=f"{chave}:os", placeholder="Selecione uma ordem de serviço")
     if id_ is None:
         return None
     ordem = os.consultar(usuario, id_)
