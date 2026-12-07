@@ -1,12 +1,12 @@
 # Modelo de dados do RauvoTech ERP
 
-O esquema `rauvotech` reúne 15 tabelas no PostgreSQL. O DDL inicial cria os objetos em uma única transação. Cada tabela usa uma chave primária interna `BIGINT` gerada por identidade. As chaves estrangeiras mantêm os vínculos entre cadastros, operações e movimentos.
+O esquema `rauvotech` reúne 16 tabelas no PostgreSQL. O DDL inicial cria os objetos em uma única transação. Cada tabela usa uma chave primária interna `BIGINT` gerada por identidade. As chaves estrangeiras mantêm os vínculos entre cadastros, operações e movimentos.
 
 ## Versão do PostgreSQL
 
-A versão de referência é PostgreSQL 17.12, utilizada no ambiente oficial do Supabase. O DDL foi revisado contra a documentação da série 17, incluindo as colunas geradas com `STORED`, as colunas de identidade e as chaves estrangeiras compostas. A execução em PostgreSQL 18 foi preliminar. A confirmação em execução depende de aplicar o DDL em uma instância descartável do PostgreSQL 17.12 e verificar a criação das 15 tabelas e os privilégios de acesso.
+A série 17 do PostgreSQL é a referência para o DDL, que utiliza colunas geradas com `STORED`, colunas de identidade e chaves estrangeiras compostas.
 
-[Documentação de CREATE TABLE no PostgreSQL 17](https://www.postgresql.org/docs/17/sql-createtable.html) · [Notas da versão 17.12](https://www.postgresql.org/docs/17/release-17-12.html)
+[Documentação de CREATE TABLE no PostgreSQL 17](https://www.postgresql.org/docs/17/sql-createtable.html)
 
 ## Entidades
 
@@ -207,7 +207,7 @@ Em compras canceladas, o detalhe oculta a coluna de pendências. O serviço cont
 
 As restrições de SQL protegem custos, quantidades e movimentos históricos contra atualização direta pelo papel da aplicação. A consistência entre linhas e as transições nas colunas permitidas ainda dependem dos serviços e do protocolo de bloqueios. O modelo de recebimento continua com uma localização por operação e sem vínculo direto de lote entre entradas e título.
 
-Vendas deve usar os contratos de estoque e preservar os vínculos e valores históricos nos itens. Financeiro deve bloquear o título antes de calcular saldo, liquidar ou estornar, conferir seu estado após o bloqueio e rejeitar operações em títulos cancelados. Se precisar tocar o documento ou estoque, deve respeitar a ordem global de bloqueios. A contraparte de um título de compra deve vir do fornecedor do documento. Os testes unitários e o comando explícito para integração local estão no [README](../README.md#testes-de-compras).
+Vendas deve usar os contratos de estoque e preservar os vínculos e valores históricos nos itens. Financeiro deve bloquear o título antes de calcular saldo, liquidar ou estornar, conferir seu estado após o bloqueio e rejeitar operações em títulos cancelados. Se precisar tocar o documento ou estoque, deve respeitar a ordem global de bloqueios. A contraparte de um título de compra deve vir do fornecedor do documento. O comando da integração de Compras está nas [instruções de integração local](../README.md#integrações-locais-opcionais).
 
 ## Módulo de Vendas
 
@@ -237,7 +237,7 @@ Para instalações existentes com a estrutura de Compras já atualizada, aplique
 
 A consulta de verificação indica `SELECT` e `INSERT` para Vendas e itens, `UPDATE` por coluna apenas para os campos permitidos em Vendas e os quatro pré-requisitos de bloqueio. O script avulso revoga concessões diretas de tabela e coluna, verifica o acesso efetivo de `PUBLIC` e dos papéis associados e aborta em caso de escrita proibida, propriedade ou superusuário. As permissões de Compras, Estoque e Financeiro permanecem aplicáveis. A consistência entre tabelas depende de todos os escritores usarem os serviços.
 
-Ordens de Serviço deve repassar a conexão da própria transação para as operações de Estoque e validar a origem de cada movimento e estorno. Operações que atravessam módulos bloqueiam **documento → produtos por ID → títulos por ID**. Financeiro deve bloquear e revalidar o título antes de liquidar ou estornar, rejeitar liquidação em títulos cancelados e respeitar a ordem global se também precisar tocar o documento. A contraparte de uma conta vinculada a venda é obtida na própria venda, quando identificada. Os comandos de teste e o roteiro manual estão no [README](../README.md#testes-de-vendas).
+Ordens de Serviço deve repassar a conexão da própria transação para as operações de Estoque e validar a origem de cada movimento e estorno. Operações que atravessam módulos bloqueiam **documento → produtos por ID → títulos por ID**. Financeiro deve bloquear e revalidar o título antes de liquidar ou estornar, rejeitar liquidação em títulos cancelados e respeitar a ordem global se também precisar tocar o documento. A contraparte de uma conta vinculada a venda é obtida na própria venda, quando identificada. O comando da integração de Vendas está nas [instruções de integração local](../README.md#integrações-locais-opcionais).
 
 ## Módulo de Ordens de Serviço
 
@@ -267,7 +267,7 @@ A ordem global é **documento → produtos por ID → títulos por ID**. A abert
 
 `historico_ordens_servico` registra cada transição com o estado anterior obtido do cabeçalho bloqueado e o operador autenticado, na mesma transação. A abertura é o único evento sem estado anterior. O índice temporal ordena eventos por OS, instante e ID. Cancelamentos guardam data, responsável e justificativa no cabeçalho, além do evento. OS anteriores à migração podem ter etapas sem eventos e cancelamentos sem autor ou justificativa. A migração preserva essas lacunas. A restrição anterior de entrega, `ordens_servico_check1`, é substituída para exigir conclusão prévia somente quando há data de entrega. Os demais controles cronológicos continuam vigentes.
 
-`rauvotech_app` pode consultar e inserir nas três tabelas. Pode atualizar somente as colunas operacionais do cabeçalho. Itens e histórico têm acesso de acréscimo, sem atualização, exclusão ou truncamento. Os scripts verificam privilégios efetivos, inclusive concessões de `PUBLIC`, papéis associados, propriedade e superusuário. A consistência entre cabeçalho e eventos e o congelamento da lista de itens dependem do serviço para cada escritor. A ordem dos scripts e os testes estão no [README](../README.md#aplicação-manual).
+`rauvotech_app` pode consultar e inserir nas três tabelas. Pode atualizar somente as colunas operacionais do cabeçalho. Itens e histórico têm acesso de acréscimo, sem atualização, exclusão ou truncamento. Os scripts verificam privilégios efetivos, inclusive concessões de `PUBLIC`, papéis associados, propriedade e superusuário. A consistência entre cabeçalho e eventos e o congelamento da lista de itens dependem do serviço para cada escritor. A ordem dos scripts está nas [instruções de preparação do PostgreSQL](../README.md#2-preparar-o-postgresql).
 
 O esquema e a migração revogam privilégios de `PUBLIC`, `anon` e `authenticated` sobre a tabela de histórico e sua sequência, quando os papéis existem. A verificação detalha também o uso da sequência, os bloqueios de cadastros, as permissões de leitura e inserção de estoque e as permissões financeiras necessárias à conclusão e ao cancelamento.
 
@@ -295,7 +295,7 @@ O serviço exige confirmação explícita para criar avulsos. Após retorno bem-
 
 O banco fornece a hora da ocorrência e do registro no momento da gravação. O operador pode liquidar parte ou todo o saldo e confirma um meio padronizado. Um estorno exige identificação da liquidação, confirmação e justificativa. Ele grava valor e meio iguais aos do movimento original e vincula `estorno_de_id`. Cada liquidação admite um estorno integral. Títulos avulsos admitem cancelamento auditado após o estorno de todas as liquidações. Títulos comerciais são cancelados no módulo de origem, que segue **documento → produtos por ID → títulos por ID**.
 
-O papel `rauvotech_app` tem leitura e inserção nos títulos e movimentos. As três colunas de cancelamento são as únicas atualizáveis nos títulos e também dão o privilégio necessário para o bloqueio. Os movimentos são de acréscimo. Nenhuma das duas tabelas concede exclusão ou truncamento ao papel. O esquema e as concessões existentes atendem ao módulo. A verificação SQL, o modo seguro de testes e o roteiro de validação estão no [README](../README.md#módulo-financeiro).
+O papel `rauvotech_app` tem leitura e inserção nos títulos e movimentos. As três colunas de cancelamento são as únicas atualizáveis nos títulos e também dão o privilégio necessário para o bloqueio. Os movimentos são de acréscimo. Nenhuma das duas tabelas concede exclusão ou truncamento ao papel. O esquema e as concessões existentes atendem ao módulo. Os comandos de teste estão nas [instruções de testes e diagnóstico de desempenho](../README.md#testes-e-diagnóstico-de-desempenho).
 
 A verificação SQL rejeita concessões a `PUBLIC` nas tabelas financeiras, em suas colunas e nas sequências. Também verifica privilégios efetivos dos papéis associados e a leitura das tabelas comerciais e de cadastros usadas para apresentar origem, contraparte e auditoria.
 
