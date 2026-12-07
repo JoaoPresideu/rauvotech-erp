@@ -158,13 +158,11 @@ def _consultar(usuario, chave, gravar):
     linhas = compras.listar(usuario, busca, situacao=situacao, inicio=inicio, fim=fim,
                             deslocamento=25 * pagina)
     anterior, status, proxima = st.columns(3)
-    if anterior.button("Anterior", disabled=pagina == 0, key=f"{chave}:anterior"):
-        st.session_state[f"{chave}:pagina"] -= 1
-        st.rerun()
+    anterior.button("Anterior", disabled=pagina == 0, key=f"{chave}:anterior",
+                    on_click=st.session_state.__setitem__, args=(f"{chave}:pagina", pagina - 1))
     status.write(f"Página {pagina + 1}")
-    if proxima.button("Próxima", disabled=len(linhas) <= 25, key=f"{chave}:proxima"):
-        st.session_state[f"{chave}:pagina"] += 1
-        st.rerun()
+    proxima.button("Próxima", disabled=len(linhas) <= 25, key=f"{chave}:proxima",
+                   on_click=st.session_state.__setitem__, args=(f"{chave}:pagina", pagina + 1))
     if not linhas:
         st.info("Nenhuma compra encontrada.")
         return

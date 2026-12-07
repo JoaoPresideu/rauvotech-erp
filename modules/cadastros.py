@@ -183,13 +183,11 @@ def mostrar_cadastros(usuario: UsuarioAutorizado):
 
     if pagina or len(registros) > POR_PAGINA:
         anterior, numero, proxima = st.columns([1, 2, 1])
-        if anterior.button("Anterior", disabled=pagina == 0, key=f"{chave}:anterior"):
-            st.session_state[chave_pagina] = pagina - 1
-            st.rerun()
+        anterior.button("Anterior", disabled=pagina == 0, key=f"{chave}:anterior",
+                        on_click=st.session_state.__setitem__, args=(chave_pagina, pagina - 1))
         numero.caption(f"Página {pagina + 1}")
-        if proxima.button("Próxima", disabled=len(registros) <= POR_PAGINA, key=f"{chave}:proxima"):
-            st.session_state[chave_pagina] = pagina + 1
-            st.rerun()
+        proxima.button("Próxima", disabled=len(registros) <= POR_PAGINA, key=f"{chave}:proxima",
+                       on_click=st.session_state.__setitem__, args=(chave_pagina, pagina + 1))
 
     if registros:
         opcoes = {registro["id"]: registro for registro in registros[:POR_PAGINA]}

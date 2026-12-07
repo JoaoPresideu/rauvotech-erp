@@ -6,8 +6,8 @@ from database import estoque
 
 class TestEstoqueDatabase(unittest.TestCase):
     def setUp(self):
-        transacao = self.enterContext(patch.object(estoque, "transaction"))
-        self.conexao = transacao.return_value.__enter__.return_value
+        self.transacao = self.enterContext(patch.object(estoque, "transaction"))
+        self.conexao = self.transacao.return_value.__enter__.return_value
         self.cursor = self.conexao.cursor.return_value.__enter__.return_value
 
     def test_saldos_incluem_zero_e_comparam_minimo_total(self):
@@ -56,3 +56,13 @@ class TestEstoqueDatabase(unittest.TestCase):
         self.assertIn("tipo IN ('entrada', 'ajuste_entrada')", sql)
         self.assertIn("GROUP BY localizacao", sql)
         self.assertEqual(params, (4,))
+
+    def test_locais_em_lote_abrem_uma_transacao_e_consultam_uma_vez(self):
+        estoque.listar_locais_em_lote([3, 4, 5])
+        self.transacao.assert_called_once_with()
+        self.cursor.execute.assert_called_once()
+        sql, params = self.cursor.execute.call_args.args
+        self.assertEqual(params, ([3, 4, 5],))
+        self.assertIn("WHERE produto_id = ANY(%s::bigint[])", sql)
+        self.assertIn("GROUP BY produto_id, localizacao ORDER BY produto_id, localizacao", sql)
+        self.assertNotIn("HAVING", sql)

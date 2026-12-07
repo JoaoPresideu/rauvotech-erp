@@ -56,7 +56,7 @@ def _tratar_banco(entidade: str, *, exclusao: bool = False):
     except (errors.CheckViolation, errors.NotNullViolation, errors.NumericValueOutOfRange):
         raise CadastroErro("Os dados informados não atendem às restrições do cadastro.") from None
     except (DatabaseConnectionError, Error):
-        raise CadastroErro("Não foi possível acessar o cadastro. Atualize a consulta antes de tentar novamente.") from None
+        raise CadastroErro("Não foi possível confirmar o resultado da operação. Consulte os cadastros antes de repetir.") from None
 
 
 def _texto(valor, campo: str, *, obrigatorio: bool = False) -> str | None:

@@ -1,7 +1,7 @@
 import unittest
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from psycopg import errors
 
@@ -210,3 +210,17 @@ class TestVendas(unittest.TestCase):
         with self.assertRaisesRegex(vendas.VendaErro, "incompatível"):
             self.cancelar("faturada")
         self.estorno.assert_not_called()
+
+    def test_cancelamento_recusa_historico_inconsistente_com_liquido_zero(self):
+        self.repo.bloquear_venda.return_value = ("faturada", PEDIDO_EM)
+        self.repo.movimentos.return_value = [saida()]
+        self.repo.titulos.return_value = [{"liquidado": Decimal("0"), "inconsistente": True}]
+        with self.assertRaisesRegex(vendas.VendaErro, "histórico financeiro inconsistente"):
+            self.cancelar("faturada")
+        self.assertEqual(self.repo.mock_calls[-2:], [
+            call.bloquear_titulos(self.conexao, 8), call.titulos(self.conexao, 8),
+        ])
+        self.estorno.assert_not_called()
+        self.repo.cancelar_titulos.assert_not_called()
+        self.repo.cancelar.assert_not_called()
+        self.assertIs(self.transacao.return_value.__exit__.call_args.args[0], vendas.VendaErro)

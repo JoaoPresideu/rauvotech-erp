@@ -92,7 +92,7 @@ def _comprovante(venda, chave):
             st.text(f"{rotulo}  {valor}")
         _tabela(venda["itens"], _ITENS_COMERCIAIS)
         st.write(f"Total líquido {_moeda(venda['total'])}")
-        st.download_button("Baixar comprovante (HTML)", comprovante_html(venda),
+        st.download_button("Baixar comprovante (HTML)", comprovante_html(venda), on_click="ignore",
                            file_name=f"venda-{venda['id']}.html", mime="text/html", key=f"{chave}:comprovante")
 
 
@@ -190,7 +190,7 @@ def _faturamento(usuario, venda, chave):
     if not itens or any(not item["produto_ativo"] for item in itens):
         st.warning("O faturamento exige itens com produtos ativos.")
         return False
-    posicoes = {id_: estoque.listar_locais(usuario, id_) for id_ in {i["produto_id"] for i in itens}}
+    posicoes = estoque.listar_locais_em_lote(usuario, [item["produto_id"] for item in itens])
     nomes = {i["produto_id"]: f"{i['produto']} ({i['sku']})" for i in itens}
     locais = {}
     for item in itens:
@@ -269,13 +269,11 @@ def _consultar(usuario, chave, gravar):
     pagina = estado[f"{chave}:pagina"]
     linhas = vendas.listar(usuario, busca, situacao=situacao, inicio=inicio, fim=fim, deslocamento=25 * pagina)
     anterior, status, proxima = st.columns(3)
-    if anterior.button("Anterior", disabled=pagina == 0, key=f"{chave}:anterior"):
-        estado[f"{chave}:pagina"] -= 1
-        st.rerun()
+    anterior.button("Anterior", disabled=pagina == 0, key=f"{chave}:anterior",
+                    on_click=estado.__setitem__, args=(f"{chave}:pagina", pagina - 1))
     status.write(f"Página {pagina + 1}")
-    if proxima.button("Próxima", disabled=len(linhas) <= 25, key=f"{chave}:proxima"):
-        estado[f"{chave}:pagina"] += 1
-        st.rerun()
+    proxima.button("Próxima", disabled=len(linhas) <= 25, key=f"{chave}:proxima",
+                   on_click=estado.__setitem__, args=(f"{chave}:pagina", pagina + 1))
     if not linhas:
         st.info("Nenhuma venda encontrada.")
         return

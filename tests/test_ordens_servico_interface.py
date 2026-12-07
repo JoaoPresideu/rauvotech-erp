@@ -55,20 +55,40 @@ class TestOrdensServicoInterface(unittest.TestCase):
         app = self.abrir("funcionario")
         self.assertFalse(app.radio)
         self.assertTrue(app.get("download_button"))
+        self.assertTrue(app.get("download_button")[0].proto.ignore_rerun)
         self.assertEqual({b.label for b in app.button}, {"Anterior", "Próxima"})
 
     def test_conclusao_de_servicos_sem_local_e_sem_gravacao_em_rerun(self):
         conferencia = os.Conferencia(3, 5, (), ())
         with (patch.object(os, "conferir_conclusao", return_value=conferencia) as conferir,
               patch.object(os, "concluir") as concluir,
-              patch("services.estoque.listar_locais") as listar_locais):
+              patch("services.estoque.listar_locais") as listar_locais,
+              patch("services.estoque.listar_locais_em_lote") as lote):
             app = self.abrir("gestor")
             app.run()
             conferir.assert_not_called()
             listar_locais.assert_not_called()
+            lote.assert_not_called()
             next(b for b in app.button if b.label == "Conferir disponibilidade").click().run()
             conferir.assert_called_once()
             self.assertEqual(conferir.call_args.args[1:], (3, {}))
             concluir.assert_not_called()
             self.assertFalse(app.exception)
             self.assertIn("Concluir OS", [b.label for b in app.button])
+
+    def test_conclusao_consulta_um_lote_com_pecas_repetidas_e_sem_local(self):
+        servico = self.ordem["itens"][0]
+        self.ordem["itens"] += [
+            dict(servico, id=11, produto_id=4, servico_id=None, nome="Peça"),
+            dict(servico, id=12, produto_id=4, servico_id=None, nome="Peça repetida"),
+            dict(servico, id=13, produto_id=9, servico_id=None, nome="Peça sem histórico"),
+        ]
+        with (patch("services.estoque.listar_locais") as individual,
+              patch("services.estoque.listar_locais_em_lote",
+                    return_value={4: [{"localizacao": "A", "saldo": 3}], 9: []}) as lote):
+            app = self.abrir("gestor")
+        lote.assert_called_once()
+        self.assertEqual(lote.call_args.args[1], [4, 4, 9])
+        individual.assert_not_called()
+        self.assertTrue(any("Peça sem histórico" in aviso.value for aviso in app.warning))
+        self.assertTrue(next(b for b in app.button if b.label == "Conferir disponibilidade").disabled)

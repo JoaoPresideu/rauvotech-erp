@@ -93,7 +93,7 @@ def _tratar_banco():
     except (errors.SerializationFailure, errors.DeadlockDetected, errors.LockNotAvailable):
         raise CompraErro("Houve uma operação concorrente. Atualize a compra antes de tentar novamente.") from None
     except (DatabaseConnectionError, Error):
-        raise CompraErro("Não foi possível concluir a operação. Consulte o histórico antes de repetir uma gravação.") from None
+        raise CompraErro("Não foi possível confirmar o resultado da operação. Consulte os pedidos e o histórico antes de repetir.") from None
 
 
 def listar(usuario, busca="", *, situacao=None, inicio=None, fim=None, limite=26, deslocamento=0):
@@ -256,7 +256,10 @@ def cancelar(usuario, compra_id, revisao, motivo, *, confirmado=False):
         if abertos:
             estoque.bloquear_produtos(conexao, [movimento["produto_id"] for movimento in abertos])
         repositorio.bloquear_titulos(conexao, compra_id)
-        if any(titulo["liquidado"] > 0 for titulo in repositorio.titulos(conexao, compra_id)):
+        titulos = repositorio.titulos(conexao, compra_id)
+        if any(titulo.get("inconsistente") for titulo in titulos):
+            raise CompraErro("Há histórico financeiro inconsistente. Revise os títulos antes de cancelar.")
+        if any(titulo["liquidado"] > 0 for titulo in titulos):
             raise CompraErro("Há pagamentos sem estorno. Regularize o financeiro antes de cancelar.")
         for movimento in abertos:
             estoque.estornar_movimento_comercial(conexao, usuario, movimento["id"], motivo)

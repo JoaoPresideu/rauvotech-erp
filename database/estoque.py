@@ -42,6 +42,21 @@ def listar_locais(produto_id):
         return cursor.fetchall()
 
 
+def listar_locais_em_lote(produto_ids):
+    with transaction() as conexao, conexao.cursor(row_factory=dict_row) as cursor:
+        cursor.execute(
+            """
+            SELECT produto_id, localizacao, sum(CASE WHEN tipo IN ('entrada', 'ajuste_entrada')
+                                                     THEN quantidade ELSE -quantidade END) AS saldo
+            FROM rauvotech.movimentacoes_estoque
+            WHERE produto_id = ANY(%s::bigint[])
+            GROUP BY produto_id, localizacao ORDER BY produto_id, localizacao
+            """,
+            (produto_ids,),
+        )
+        return cursor.fetchall()
+
+
 def listar_historico(produto_id, limite, deslocamento):
     with transaction() as conexao, conexao.cursor(row_factory=dict_row) as cursor:
         cursor.execute(

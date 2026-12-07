@@ -153,3 +153,20 @@ class TestOrdensServico(unittest.TestCase):
                         self.repositorio.transicionar.assert_called_once_with(
                             self.conexao, 3, 1, "concluida", "cancelada", "Revisão",
                         )
+
+    def test_cancelamento_recusa_historico_inconsistente_com_liquido_zero(self):
+        self._preparar_cancelamento("12.50")
+        self.repositorio.titulos.return_value = [
+            {"tipo": "a_receber", "valor": Decimal("12.50"), "liquidado": Decimal("0"), "inconsistente": True},
+        ]
+        with (patch.object(os.estoque, "bloquear_produtos"),
+              patch.object(os.estoque, "estornar_movimento_comercial") as estornar,
+              self.assertRaisesRegex(os.OrdemServicoErro, "histórico financeiro inconsistente")):
+            os.cancelar(self.gestor, 3, "concluida", "Revisão", confirmado=True, pecas_recuperadas=True)
+        self.assertEqual(self.repositorio.mock_calls[-2:], [
+            call.bloquear_titulos(self.conexao, 3), call.titulos(self.conexao, 3),
+        ])
+        estornar.assert_not_called()
+        self.repositorio.cancelar_titulos.assert_not_called()
+        self.repositorio.transicionar.assert_not_called()
+        self.assertIs(self.transacao.return_value.__exit__.call_args.args[0], os.OrdemServicoErro)

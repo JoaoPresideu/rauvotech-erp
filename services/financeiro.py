@@ -285,7 +285,7 @@ def _liquidos(linha):
     return linha
 
 
-def resumo(usuario, inicio, fim):
+def resumo(usuario, inicio, fim, *, com_diario=True):
     _exigir(usuario)
     inicio, fim = _periodo(inicio, fim)
     if inicio is None or fim is None:
@@ -295,7 +295,7 @@ def resumo(usuario, inicio, fim):
         if any(linha["inconsistentes"] for linha in posicao.values()):
             raise FinanceiroErro("Há títulos com histórico inconsistente. Revise-os na consulta de contas.")
         competencia = {linha["tipo"]: linha for linha in repositorio.competencia(conexao, inicio, fim)}
-        caixa, dias = repositorio.fluxo(conexao, inicio, fim)
+        caixa, dias = repositorio.fluxo(conexao, inicio, fim, com_diario=com_diario)
         _liquidos(caixa)
         caixa["saldo_inicial"] = caixa["anterior"]
         caixa["saldo_final"] = caixa["saldo_inicial"] + caixa["saldo_periodo"]

@@ -114,7 +114,7 @@ class TestCadastros(unittest.TestCase):
             (CategoriaIndisponivel, "categoria ativa"),
             (errors.ForeignKeyViolation, "categoria selecionada"),
             (errors.CheckViolation, "restrições"),
-            (OperationalError, "Não foi possível acessar"),
+            (OperationalError, "Consulte os cadastros antes de repetir"),
         ):
             with self.subTest(tipo=tipo_erro):
                 self.repo.inserir.side_effect = tipo_erro("detalhe interno")

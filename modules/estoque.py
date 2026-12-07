@@ -24,13 +24,11 @@ def _pagina(chave, filtros):
 def _navegar(chave, pagina, total):
     if pagina or total > POR_PAGINA:
         anterior, atual, seguinte = st.columns([1, 2, 1])
-        if anterior.button("Anterior", key=f"{chave}:anterior", disabled=pagina == 0):
-            st.session_state[chave] = pagina - 1
-            st.rerun()
+        anterior.button("Anterior", key=f"{chave}:anterior", disabled=pagina == 0,
+                        on_click=st.session_state.__setitem__, args=(chave, pagina - 1))
         atual.caption(f"Página {pagina + 1}")
-        if seguinte.button("Próxima", key=f"{chave}:proxima", disabled=total <= POR_PAGINA):
-            st.session_state[chave] = pagina + 1
-            st.rerun()
+        seguinte.button("Próxima", key=f"{chave}:proxima", disabled=total <= POR_PAGINA,
+                        on_click=st.session_state.__setitem__, args=(chave, pagina + 1))
 
 
 def _rotulo_produto(produto):

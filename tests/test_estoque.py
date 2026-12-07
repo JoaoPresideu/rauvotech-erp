@@ -31,6 +31,26 @@ class TestEstoque(unittest.TestCase):
             estoque.registrar_movimento_comercial(self.conexao, self.funcionario, "compra", 1, 3, "A", 1)
         self.transacao.assert_not_called()
 
+    def test_locais_em_lote_deduplicam_e_preservam_saldos_zero_e_produtos_sem_movimentos(self):
+        linhas = [
+            {"produto_id": 3, "localizacao": "A", "saldo": 2},
+            {"produto_id": 3, "localizacao": "B", "saldo": 0},
+            {"produto_id": 5, "localizacao": "C", "saldo": 4},
+        ]
+        with patch.object(self.repo, "listar_locais_em_lote", return_value=linhas) as listar:
+            self.assertEqual(estoque.listar_locais_em_lote(self.funcionario, []), {})
+            with self.assertRaisesRegex(estoque.EstoqueErro, "permissão"):
+                estoque.listar_locais_em_lote(None, [3])
+            with self.assertRaises(estoque.EstoqueErro):
+                estoque.listar_locais_em_lote(self.funcionario, [True])
+            listar.assert_not_called()
+            resultado = estoque.listar_locais_em_lote(self.funcionario, [5, 4, 3, 3])
+            listar.assert_called_once_with([3, 4, 5])
+        self.assertEqual(resultado, {
+            3: [{"localizacao": "A", "saldo": 2}, {"localizacao": "B", "saldo": 0}],
+            4: [], 5: [{"localizacao": "C", "saldo": 4}],
+        })
+
     def test_rejeita_valores_invalidos_antes_da_transacao(self):
         for args in (("A", "entrada", 0, "M"), ("A", "saida", -1, "M"), ("A", "entrada", True, "M"),
                      ("A", "entrada", 2**31, "M"), ("A", "saida", 1, " "), (" ", "saida", 1, "M"),

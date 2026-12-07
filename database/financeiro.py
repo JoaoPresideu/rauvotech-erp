@@ -29,7 +29,8 @@ ORIGEM = """
 
 HISTORICO = """
     SELECT COALESCE(max(id), 0) AS revisao, COALESCE(sum(efeito), 0) AS liquidado,
-           COALESCE(bool_or(invalido OR acumulado < 0 OR acumulado > l.valor), false) AS invalido
+           (COALESCE(bool_or(invalido OR acumulado < 0 OR acumulado > l.valor), false)
+            OR (l.cancelado_em IS NOT NULL AND COALESCE(sum(efeito), 0) <> 0)) AS invalido
     FROM (
         SELECT m.id, delta.efeito, sum(delta.efeito) OVER (ORDER BY m.id) AS acumulado,
                (m.ocorrida_em < l.criado_em
@@ -47,8 +48,7 @@ HISTORICO = """
 
 SALDOS = f"""
     SELECT l.*, h.revisao, h.liquidado,
-           CASE WHEN h.invalido OR (l.cancelado_em IS NOT NULL AND h.liquidado <> 0)
-                THEN 'inconsistente'
+           CASE WHEN h.invalido THEN 'inconsistente'
                 WHEN l.cancelado_em IS NOT NULL THEN 'cancelado'
                 WHEN h.liquidado = 0 THEN 'aberto'
                 WHEN h.liquidado = l.valor THEN 'liquidado'
@@ -195,7 +195,7 @@ CAIXA = """
 """
 
 
-def fluxo(conexao, inicio, fim):
+def fluxo(conexao, inicio, fim, *, com_diario=True):
     totais = _linhas(conexao, f"""
         WITH movimentos AS (
             SELECT m.valor, m.natureza, m.ocorrida_em, l.tipo, {EFEITO_CAIXA} AS efeito
@@ -207,6 +207,9 @@ def fluxo(conexao, inicio, fim):
                {CAIXA}
         FROM movimentos WHERE ocorrida_em >= %(inicio)s
         """, {"inicio": inicio, "fim": fim})[0]
+    if not com_diario:
+        return totais, []
+
     dias = _linhas(conexao, f"""
         WITH movimentos AS (
             SELECT m.valor, m.natureza, m.ocorrida_em, l.tipo

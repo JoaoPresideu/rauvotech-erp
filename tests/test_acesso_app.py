@@ -1,3 +1,4 @@
+import os
 import runpy
 import sys
 import unittest
@@ -30,6 +31,17 @@ class TestAcessoApp(unittest.TestCase):
             self.executar_app()
         self.st.navigation.assert_not_called()
         self.assertNotIn("usuario_atual", self.st.session_state)
+
+    def test_diagnostico_conta_uma_execucao_por_passagem_na_navegacao(self):
+        self.autorizar.return_value = UsuarioAutorizado(2, "Pessoa de teste", "gestor")
+        with (patch.dict(os.environ, {"RAUVOTECH_DIAGNOSTICO": "1"}),
+              self.assertLogs("rauvotech.desempenho") as log):
+            self.executar_app()
+            self.executar_app()
+        self.assertEqual(len(log.output), 2)
+        self.assertTrue(all("execucoes=1" in linha for linha in log.output))
+        self.assertEqual(self.autorizar.call_count, 2)
+        self.assertEqual(self.st.navigation.return_value.run.call_count, 2)
 
     def test_visitante_so_pode_iniciar_login(self):
         self.st.user.to_dict.return_value = {"is_logged_in": False}

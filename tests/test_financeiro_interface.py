@@ -21,7 +21,9 @@ class TestFinanceiroInterface(unittest.TestCase):
         caixa = dict.fromkeys(("anterior", "saldo_inicial", "saldo_final", "saldo_periodo",
                               "recebimentos_brutos", "estornos_recebimentos", "recebimentos_liquidos",
                               "pagamentos_brutos", "estornos_pagamentos", "pagamentos_liquidos"), 0)
-        self.enterContext(patch.object(fin, "resumo", return_value=dict(posicao={}, competencia={}, caixa=caixa, dias=[])))
+        self.resumo = self.enterContext(patch.object(
+            fin, "resumo", return_value=dict(posicao={}, competencia={}, caixa=caixa, dias=[]),
+        ))
         self.enterContext(patch.object(fin, "listar", return_value=[self.titulo]))
         self.detalhe = self.enterContext(patch.object(fin, "consultar_detalhe", return_value=(self.titulo, [])))
         self.consultar = self.enterContext(patch.object(fin, "consultar"))
@@ -51,6 +53,22 @@ class TestFinanceiroInterface(unittest.TestCase):
         self.assertEqual(self.detalhe.call_args.kwargs, {"limite": 26, "deslocamento": 0})
         self.consultar.assert_not_called()
         self.listar_movimentos.assert_not_called()
+
+    def test_resumo_solicita_diario_apenas_quando_marcado(self):
+        app = AppTest.from_string(
+            "from modules.financeiro import mostrar_financeiro\n"
+            "from services.autorizacao import UsuarioAutorizado\n"
+            "mostrar_financeiro(UsuarioAutorizado(2, 'Teste', 'funcionario'))\n",
+            default_timeout=30,
+        ).run()
+        self.assertFalse(app.exception)
+        self.resumo.assert_called_once()
+        self.assertEqual(self.resumo.call_args.kwargs, {"com_diario": False})
+        self.resumo.reset_mock()
+        app.checkbox[0].check().run()
+        self.assertFalse(app.exception)
+        self.resumo.assert_called_once()
+        self.assertEqual(self.resumo.call_args.kwargs, {"com_diario": True})
 
     def test_gestor_liquida_so_na_submissao_e_envia_revisao(self):
         app = self.abrir("gestor")

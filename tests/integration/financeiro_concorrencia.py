@@ -87,19 +87,28 @@ def verificar_avulsos(cenario):
                and fin.consultar(usuario, titulo)["situacao"] == "cancelado", "Histórico cancelado incorreto.")
 
 
+def preparar_documentos_comerciais(cenario, fornecedor, local, *, os_com_peca=False):
+    usuario = cenario.usuario
+    compra = compras.registrar(usuario, fornecedor, [compras.validar_item(cenario.produto, 1, "10", "0")])
+    item = compras.consultar(usuario, compra)["itens"][0]["id"]
+    compras.receber(usuario, compra, 0, {item: 1}, local, DIA)
+    venda = cenario.vendas.pedido([1], cliente=cenario.cliente)
+    cenario.vendas.faturar(venda, cenario.vendas.conferir(venda, local=local), DIA)
+    itens_os = [cenario.item(1, servico=True)]
+    if os_com_peca:
+        itens_os.append(cenario.item(1))
+    ordem = cenario.execucao(itens_os)
+    os.concluir(usuario, ordem, cenario.conferir(ordem, local=local), DIA)
+    return compra, venda, ordem
+
+
 def verificar_comerciais(cenario, fornecedor):
     usuario = cenario.usuario
     local = cluster.LOCAL
     saldo_inicial, _ = cenario.vendas.saldo(local=local)
     # A compra é cancelada enquanto a venda ainda está faturada.
     exigir(saldo_inicial >= 1, f"A fixture precisa de uma unidade independente da compra em {local}.")
-    compra = compras.registrar(usuario, fornecedor, [compras.validar_item(cenario.produto, 1, "10", "0")])
-    item = compras.consultar(usuario, compra)["itens"][0]["id"]
-    compras.receber(usuario, compra, 0, {item: 1}, local, DIA)
-    venda = cenario.vendas.pedido([1], cliente=cenario.cliente)
-    cenario.vendas.faturar(venda, cenario.vendas.conferir(venda, local=local), DIA)
-    ordem = cenario.execucao([cenario.item(1, servico=True)])
-    os.concluir(usuario, ordem, cenario.conferir(ordem, local=local), DIA)
+    compra, venda, ordem = preparar_documentos_comerciais(cenario, fornecedor, local)
     # Resolva a revisão de compra fora das threads para que o observador acompanhe a transação de escrita.
     detalhe_compra = compras.consultar(usuario, compra)
 
@@ -146,6 +155,46 @@ def verificar_comerciais(cenario, fornecedor):
            f"Os cancelamentos comerciais deveriam restaurar o saldo inicial em {local}.")
 
 
+def verificar_cancelamentos_com_historico_inconsistente(cenario, fornecedor):
+    usuario = cenario.usuario
+    local = cluster.LOCAL
+    compra, venda, ordem = preparar_documentos_comerciais(cenario, fornecedor, local, os_com_peca=True)
+    revisao_compra = compras.consultar(usuario, compra)["revisao"]
+    casos = (
+        (lambda: compras.consultar(usuario, compra), compras.CompraErro,
+         lambda: compras.cancelar(usuario, compra, revisao_compra, "Revisão", confirmado=True)),
+        (lambda: cenario.vendas.detalhe(venda), vendas.VendaErro,
+         lambda: cenario.vendas.cancelar(venda, "faturada")),
+        (lambda: cenario.detalhe(ordem), os.OrdemServicoErro,
+         lambda: cenario.cancelar(ordem)),
+    )
+    saldo = cenario.vendas.saldo(local=local)
+    for consultar, erro, cancelar in casos:
+        titulo = consultar()["titulos"][0]
+        with cenario.conectar() as admin, admin.transaction():
+            original = admin.execute("""
+                INSERT INTO rauvotech.movimentacoes_financeiras
+                    (lancamento_id, usuario_id, natureza, valor, meio, ocorrida_em, registrada_em)
+                SELECT id, %s, 'liquidacao', valor + 1, 'PIX', criado_em, criado_em
+                FROM rauvotech.lancamentos_financeiros WHERE id = %s RETURNING id
+                """, (usuario.id, titulo["id"])).fetchone()[0]
+            admin.execute("""
+                INSERT INTO rauvotech.movimentacoes_financeiras
+                    (lancamento_id, usuario_id, natureza, valor, meio, ocorrida_em, registrada_em, motivo, estorno_de_id)
+                SELECT lancamento_id, %s, 'estorno', valor, meio, ocorrida_em, registrada_em, 'Fixture', id
+                FROM rauvotech.movimentacoes_financeiras WHERE id = %s
+                """, (usuario.id, original))
+        antes = consultar()
+        historico = fin.listar_movimentos(usuario, id=titulo["id"])
+        titulo_antes = antes["titulos"][0]
+        exigir(titulo_antes["liquidado"] == 0 and titulo_antes["inconsistente"],
+               "A fixture deveria ter líquido zero e acúmulo incompatível.")
+        falha(erro, "histórico financeiro inconsistente", cancelar)
+        exigir(consultar() == antes and cenario.vendas.saldo(local=local) == saldo
+               and fin.listar_movimentos(usuario, id=titulo["id"]) == historico,
+               "O cancelamento rejeitado alterou o documento, os títulos, os movimentos ou o saldo.")
+
+
 def verificar_rollback(cenario):
     usuario = cenario.usuario
     titulo = fin.criar(usuario, "a_receber", "Rollback", "10", DIA, DIA, confirmado=True)
@@ -185,6 +234,8 @@ def verificar_periodos(cenario):
             """, (titulo, usuario.id, original))
     primeiro = fin.resumo(usuario, janeiro, janeiro)
     segundo = fin.resumo(usuario, fevereiro, fevereiro)
+    sem_diario = fin.resumo(usuario, janeiro, janeiro, com_diario=False)
+    exigir(sem_diario == dict(primeiro, dias=[]), "O resumo sem fluxo diário deve preservar os totais.")
     exigir(primeiro["dias"][0]["dia"] == janeiro and primeiro["caixa"]["saldo_final"] == 30
            and segundo["caixa"]["saldo_inicial"] == 30 and segundo["caixa"]["saldo_periodo"] == -30
            and segundo["caixa"]["saldo_final"] == 0, "Limites locais ou estorno em outro período incorretos.")
@@ -303,6 +354,7 @@ def testar(conectar):
         verificar_comerciais(cenario, fornecedor)
         verificar_rollback(cenario)
         verificar_periodos(cenario)
+        verificar_cancelamentos_com_historico_inconsistente(cenario, fornecedor)
         verificar_inconsistencias(cenario)
     print("Financeiro local: permissões, títulos, concorrência, rollback e fluxo de caixa aprovados.")
 

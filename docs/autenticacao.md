@@ -10,6 +10,8 @@ O Streamlit autentica o visitante com Google via OpenID Connect. `app.py` usa `s
 4. Após a autorização, o ERP exibe nome e perfil do cadastro e registra o objeto `UsuarioAutorizado` em `st.session_state["usuario_atual"]`. Operações futuras podem usar seu `id` como identificador interno do responsável. Os três perfis cadastrados têm acesso à navegação disponível nesta etapa.
 5. A consulta ocorre a cada execução do app, antes de registrar ou executar qualquer módulo. Mudanças de perfil ou desativações são refletidas na próxima execução. Falhas de consulta bloqueiam o acesso e exibem uma mensagem genérica.
 
+A política SQL de instalação nova concede a `rauvotech_app` leitura em `usuarios` e `UPDATE` somente em `atualizado_em`. Essa coluna atende ao requisito de bloqueio `FOR SHARE` da validação de técnicos da OS. E-mail, vínculo Google, perfil e situação ativa ficam protegidos. A manutenção desses cadastros cabe ao papel administrativo. Instalações existentes precisam de revisão e aplicação manual da proposta, seguida da verificação de privilégios diretos, por coluna, de `PUBLIC` e de papéis associados. [Proposta SQL](../database/usuarios_permissoes_migracao_proposta.sql) · [Diagnóstico](../database/usuarios_verificar_permissoes.sql)
+
 O botão **Sair do sistema** remove a identidade interna da sessão e aciona o logout do Streamlit. A conta Google permanece conectada ao navegador, e abas do ERP que já tinham sessões abertas seguem o comportamento de sessões independentes do Streamlit. [Comportamento de logout e cookies do Streamlit](https://docs.streamlit.io/develop/concepts/connections/authentication#user-cookies-and-logging-out)
 
 ## Cadastro inicial

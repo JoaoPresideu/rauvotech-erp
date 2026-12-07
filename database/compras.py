@@ -2,6 +2,8 @@
 
 from psycopg.rows import dict_row
 
+from database.financeiro import HISTORICO
+
 
 def _linhas(conexao, consulta, parametros):
     with conexao.cursor(row_factory=dict_row) as cursor:
@@ -68,16 +70,15 @@ def movimentos(conexao, compra_id):
 
 
 def titulos(conexao, compra_id):
-    return _linhas(conexao, """
+    return _linhas(conexao, f"""
         SELECT l.id, l.descricao, l.valor, l.competencia_em, l.vencimento_em, l.criado_em,
                l.cancelado_em, l.motivo_cancelamento, u.nome AS responsavel,
                auditor.nome AS responsavel_cancelamento,
-               COALESCE((SELECT sum(CASE WHEN m.natureza = 'liquidacao' THEN m.valor ELSE -m.valor END)
-                         FROM rauvotech.movimentacoes_financeiras m
-                         WHERE m.lancamento_id = l.id), 0) AS liquidado
+               h.liquidado, h.invalido AS inconsistente
         FROM rauvotech.lancamentos_financeiros l
         JOIN rauvotech.usuarios u ON u.id = l.usuario_id
         LEFT JOIN rauvotech.usuarios auditor ON auditor.id = l.cancelado_por
+        CROSS JOIN LATERAL ({HISTORICO}) h
         WHERE l.compra_id = %s ORDER BY l.id
         """, (compra_id,))
 

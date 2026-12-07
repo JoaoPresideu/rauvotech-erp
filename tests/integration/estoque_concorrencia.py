@@ -10,6 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Queue
+from unittest.mock import patch
 
 import psycopg
 from psycopg.errors import InsufficientPrivilege
@@ -80,6 +81,30 @@ def preparar_dados(conexao):
     return UsuarioAutorizado(usuario_id, "Gestor de teste", "gestor"), produto, itens
 
 
+def verificar_locais_em_lote(conectar, usuario, produto):
+    with conectar() as admin, admin.transaction():
+        segundo, sem_movimentos = [linha[0] for linha in admin.execute("""
+            INSERT INTO rauvotech.produtos (categoria_id, sku, nome, preco_venda)
+            SELECT categoria_id, sku_teste, sku_teste, 1
+            FROM rauvotech.produtos CROSS JOIN (VALUES ('LOTE-COM-SALDO'), ('LOTE-SEM-SALDO')) t(sku_teste)
+            WHERE id = %s RETURNING id
+            """, (produto,)).fetchall()]
+    with conectar(aplicacao=True) as app, app.transaction():
+        repositorio.inserir(app, produto, usuario.id, "LOTE-02", "ajuste_entrada", 2, motivo="Fixture")
+        repositorio.inserir(app, produto, usuario.id, "LOTE-02", "ajuste_saida", 2, motivo="Fixture")
+        repositorio.inserir(app, segundo, usuario.id, LOCAL, "ajuste_entrada", 4, motivo="Fixture")
+
+    def transacao_local():
+        return conectar(aplicacao=True)
+
+    with patch.object(repositorio, "transaction", transacao_local):
+        lote = estoque.listar_locais_em_lote(usuario, [sem_movimentos, produto, segundo, produto])
+        exigir(lote == {id_: estoque.listar_locais(usuario, id_) for id_ in (produto, segundo, sem_movimentos)},
+               "A consulta em lote divergiu das consultas individuais.")
+        exigir(lote[sem_movimentos] == [] and {"localizacao": "LOTE-02", "saldo": 0} in lote[produto],
+               "A consulta em lote perdeu o local zerado ou o produto sem movimentos.")
+
+
 def testar(conectar):
     with conectar() as admin:
         admin.execute((RAIZ / "database/schema.sql").read_text(encoding="utf-8"))
@@ -123,7 +148,8 @@ def testar(conectar):
             (produto,),
         ).fetchall()
         exigir(saidas == [(primeira_mov, item_1)], "Apenas a primeira saída deveria constar no histórico.")
-    print("Aprovado: privilégios verificados, segunda saída bloqueada e rejeitada, saldo final 3.")
+    verificar_locais_em_lote(conectar, usuario, produto)
+    print("Aprovado: privilégios, disputa de estoque, saldo final e consultas de localizações em lote.")
 
 
 def main(executar_cenario=testar, descricao=__doc__):
@@ -140,19 +166,29 @@ def main(executar_cenario=testar, descricao=__doc__):
     exigir(pasta.parent == pasta_temporaria, "A pasta de teste deve estar no diretório temporário do sistema.")
     dados = pasta / "dados"
     passfile = pasta / "vazio"
+    nome_cluster = pasta.name
 
-    def conectar(*, aplicacao=False, banco="postgres"):
+    def conectar(*, aplicacao=False, banco="postgres", login_app=False, cursor_factory=None, **kwargs):
         conexao = psycopg.connect(host="127.0.0.1", hostaddr="127.0.0.1", port=porta, dbname=banco,
-                                  user="postgres", passfile=str(passfile), sslmode="disable", gssencmode="disable",
-                                  connect_timeout=5, autocommit=True)
+                                  user="rauvotech_app" if login_app else "postgres", passfile=str(passfile),
+                                  sslmode="disable", gssencmode="disable", connect_timeout=5, autocommit=True,
+                                  **kwargs)
         try:
-            exigir(Path(conexao.execute("SHOW data_directory").fetchone()[0]).resolve() == dados.resolve(),
-                   "A conexão não pertence ao cluster descartável.")
+            if login_app:
+                pertence_ao_cluster = conexao.execute("SHOW cluster_name").fetchone() == (nome_cluster,)
+            else:
+                pertence_ao_cluster = Path(conexao.execute("SHOW data_directory").fetchone()[0]).resolve() == dados
+            exigir(pertence_ao_cluster, "A conexão não pertence ao cluster descartável.")
             exigir(conexao.info.server_version >= 170000, "Use PostgreSQL 17 ou superior.")
-            conexao.execute("SET statement_timeout = '20s'")
-            conexao.execute("SET TIME ZONE 'UTC'")
+            if login_app:
+                conexao.autocommit = False
+            else:
+                conexao.execute("SET statement_timeout = '20s'")
+                conexao.execute("SET TIME ZONE 'UTC'")
             if aplicacao:
                 conexao.execute("SET ROLE rauvotech_app")
+            if cursor_factory is not None:
+                conexao.cursor_factory = cursor_factory
             return conexao
         except BaseException:
             conexao.close()
@@ -162,8 +198,12 @@ def main(executar_cenario=testar, descricao=__doc__):
         porta = porta_livre()
         passfile.touch()
         subprocess.run([initdb, "-D", dados, "-U", "postgres", "--auth=trust", "--encoding=UTF8", "--no-locale"], check=True)
-        subprocess.run([pg_ctl, "-D", dados, "-l", pasta / "postgres.log", "-o", f"-h 127.0.0.1 -p {porta}",
+        subprocess.run([pg_ctl, "-D", dados, "-l", pasta / "postgres.log", "-o",
+                        f"-h 127.0.0.1 -p {porta} -c cluster_name={nome_cluster}",
                         "-w", "-t", "20", "start"], check=True)
+        # Confirma o diretório como administrador antes de admitir logins restritos.
+        with conectar():
+            pass
         executar_cenario(conectar)
     finally:
         if (dados / "postmaster.pid").exists():

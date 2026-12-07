@@ -242,24 +242,28 @@ def _novo(usuario):
 def _resumo(usuario):
     dia = financeiro.hoje()
     inicio, fim = st.columns(2)
+    data_inicio = inicio.date_input("Início do período", value=dia.replace(day=1), format="DD/MM/YYYY")
+    data_fim = fim.date_input("Fim do período", value=dia, format="DD/MM/YYYY")
+    indicadores = st.container()
+    exibir_diario = st.checkbox("Exibir fluxo diário")
     dados = financeiro.resumo(
-        usuario, inicio.date_input("Início do período", value=dia.replace(day=1), format="DD/MM/YYYY"),
-        fim.date_input("Fim do período", value=dia, format="DD/MM/YYYY"),
+        usuario, data_inicio, data_fim, com_diario=exibir_diario,
     )
-    st.subheader("Posição atual")
-    for coluna, (tipo, nome) in zip(st.columns(2), financeiro.TIPOS.items()):
-        posicao = dados["posicao"].get(tipo, {})
-        coluna.metric(f"{nome} em aberto", _moeda(posicao.get("aberto", 0)))
-        coluna.metric(f"{nome} vencido", _moeda(posicao.get("vencido", 0)))
-    st.subheader("Fluxo de caixa no período")
-    caixa = dados["caixa"]
-    campos = {
-        "anterior": "Acumulado anterior ao período", "saldo_inicial": "Saldo inicial calculado", **CAIXA,
-        "saldo_final": "Saldo final calculado · acumulado até o fim do período",
-    }
-    st.table([{"Indicador": rotulo, "Valor": _moeda(caixa[campo])} for campo, rotulo in campos.items()])
-    st.caption("O acumulado parte de zero antes da primeira movimentação e representa o caixa registrado no ERP.")
-    if st.checkbox("Exibir fluxo diário"):
+    with indicadores:
+        st.subheader("Posição atual")
+        for coluna, (tipo, nome) in zip(st.columns(2), financeiro.TIPOS.items()):
+            posicao = dados["posicao"].get(tipo, {})
+            coluna.metric(f"{nome} em aberto", _moeda(posicao.get("aberto", 0)))
+            coluna.metric(f"{nome} vencido", _moeda(posicao.get("vencido", 0)))
+        st.subheader("Fluxo de caixa no período")
+        caixa = dados["caixa"]
+        campos = {
+            "anterior": "Acumulado anterior ao período", "saldo_inicial": "Saldo inicial calculado", **CAIXA,
+            "saldo_final": "Saldo final calculado · acumulado até o fim do período",
+        }
+        st.table([{"Indicador": rotulo, "Valor": _moeda(caixa[campo])} for campo, rotulo in campos.items()])
+        st.caption("O acumulado parte de zero antes da primeira movimentação e representa o caixa registrado no ERP.")
+    if exibir_diario:
         if dados["dias"]:
             st.dataframe([{"Dia": linha["dia"].strftime("%d/%m/%Y"), **{
                 nome: _moeda(linha[campo]) for campo, nome in CAIXA.items()

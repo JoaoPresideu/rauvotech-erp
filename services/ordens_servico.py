@@ -85,7 +85,7 @@ def _tratar_banco():
     except (errors.SerializationFailure, errors.DeadlockDetected, errors.LockNotAvailable):
         raise OrdemServicoErro("Houve uma operação concorrente. Atualize a consulta e a conferência.") from None
     except (DatabaseConnectionError, Error):
-        raise OrdemServicoErro("Não foi possível concluir a operação. Consulte a OS antes de repetir.") from None
+        raise OrdemServicoErro("Não foi possível confirmar o resultado da operação. Consulte as OS e o histórico antes de repetir.") from None
 
 
 def validar_item(produto_id, servico_id, quantidade, preco, custo, desconto):
@@ -365,6 +365,8 @@ def cancelar(usuario, ordem_id, situacao_conferida, motivo, *, confirmado=False,
                 estoque.bloquear_produtos(conexao, produtos)
             repositorio.bloquear_titulos(conexao, ordem_id)
             titulos = repositorio.titulos(conexao, ordem_id)
+            if any(titulo.get("inconsistente") for titulo in titulos):
+                raise OrdemServicoErro("Há histórico financeiro inconsistente. Revise os títulos antes de cancelar.")
             total = _total(itens)
             if len(titulos) != int(total > 0) or any(
                 t["tipo"] != "a_receber" or t["valor"] != total for t in titulos

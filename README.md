@@ -48,7 +48,7 @@ indicadores gerenciais e documentação analítica.
 ## Situação atual
 
 Projeto em desenvolvimento incremental.
-Ambiente configurado, com controle de acesso e módulos de Cadastros, Estoque, Compras, Vendas e Ordens de Serviço implementados.
+Ambiente configurado, com controle de acesso e módulos de Cadastros, Estoque, Compras, Vendas, Ordens de Serviço e Financeiro implementados.
 
 [Documentação técnica de autenticação e controle de acesso](docs/autenticacao.md)
 
@@ -60,7 +60,26 @@ Ambiente configurado, com controle de acesso e módulos de Cadastros, Estoque, C
 
 Na raiz do repositório, execute os testes unitários com `.\.venv\Scripts\python.exe -m tests.executar_unitarios`. O executor ativa `RAUVOTECH_MODO_TESTE=1` antes de descobrir os testes. Nesse modo, a conexão padrão falha antes de ler a configuração do Streamlit ou chamar o driver, inclusive em threads.
 
-Os quatro comandos de integração abaixo também ativam essa proteção no ponto de entrada compartilhado. Execute-os separadamente, em máquina local com PostgreSQL instalado, após revisão. Cada comando usa uma conexão explícita a um cluster descartável restrito a `127.0.0.1` e confirma seu diretório de dados. Mantenha o banco oficial isolado da execução e use um ambiente sem variáveis `PG*`.
+As cinco suítes de integração abaixo também ativam essa proteção no ponto de entrada compartilhado. Execute-as separadamente, em máquina local com PostgreSQL instalado, após revisão. Cada comando usa uma conexão explícita a um cluster descartável restrito a `127.0.0.1` e confirma seu diretório de dados. Mantenha o banco oficial isolado da execução e use um ambiente sem variáveis `PG*`.
+
+## Diagnóstico de desempenho
+
+O diagnóstico é desativado por padrão. Com `RAUVOTECH_DIAGNOSTICO=1`, cada execução registra conexões físicas bem-sucedidas, empréstimos, transações e chamadas explícitas a `execute` e `executemany`. A abertura física de uma conexão do pool é atribuída ao primeiro empréstimo, pois ocorre em outra thread. A espera pelo pool inclui a abertura quando o pedido aguarda uma conexão nova. Some apenas os tempos de espera e transação ao decompor a latência do empréstimo. A duração da transação inclui commit ou rollback. A limpeza de sessão ocorre antes do próximo empréstimo. Um lote `executemany` conta como uma chamada. A contagem exclui a limpeza do pool e comandos implícitos do driver. Os registros omitem SQL, parâmetros e dados dos usuários.
+
+O app usa conexão direta por padrão. Após a revisão, `RAUVOTECH_POOL=1` habilita um pool por processo com zero conexões iniciais, até quatro conexões físicas, até oito pedidos em fila e 12 segundos para obter um empréstimo. Use um endpoint PostgreSQL direto ou um pooler em modo de sessão, com o login `rauvotech_app`. Reinicie o processo com `RAUVOTECH_POOL=0` para voltar à conexão direta e encerrar o pool anterior. Reinicie também após trocar credenciais do banco.
+
+Após revisão, em ambiente com rede isolada e sem variáveis `PG*`, use o roteiro local com `AppTest`. Ele mantém `RAUVOTECH_MODO_TESTE=1`, usa identidade sintética e injeta apenas conexões explícitas ao cluster descartável. Preserva a sequência original do Financeiro com resumo, listagem, seleção de título e recebimento. Depois, mede a paginação do Estoque e o detalhe de uma venda com dois produtos distintos, um deles repetido.
+
+```powershell
+$env:RAUVOTECH_POOL = '0'
+.\.venv\Scripts\python.exe -m tests.integration.desempenho --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
+$env:RAUVOTECH_POOL = '1'
+.\.venv\Scripts\python.exe -m tests.integration.desempenho --pg-bin 'C:\Program Files\PostgreSQL\18\bin'
+```
+
+Cada execução marca uma amostra fria e três aquecidas no mesmo processo. Cada amostra usa uma cópia da base sintética inicial. Nas aquecidas, `SELECT 1` prepara um empréstimo antes da primeira operação medida. Na fria, a criação do título registra a primeira abertura. Os marcadores descrevem o aquecimento do cliente e do pool. Some as linhas de execução entre os marcadores de cada interação para contar reexecuções e comparar conexões, chamadas SQL e tempo total. Guarde as amostras individuais. Um p95 requer mais amostras que as quatro do roteiro padrão.
+
+A abertura medida pelo roteiro inclui as verificações de isolamento do executor. A medição com `AppTest` cobre o servidor Streamlit e o banco local. Transporte, renderização no navegador e latência do ambiente implantado ficam fora da medição.
 
 ## Compras
 
@@ -195,7 +214,7 @@ $env:RAUVOTECH_MODO_TESTE = '1'
 .\.venv\Scripts\python.exe -m tests.executar_unitarios
 ```
 
-A integração real do Financeiro está preparada e pendente de execução. Após revisão técnica, execute em ambiente com rede isolada, em um shell sem opções de conexão `PG*`. O executor inicia um PostgreSQL descartável em `127.0.0.1` com porta dinâmica, verifica o diretório de dados e encerra o cluster ao final. Ele usa conexões explícitas e fixtures locais.
+A integração do Financeiro foi aprovada no commit `047b09d`. Os novos cenários do commit 12 aguardam revisão e execução local. Execute em ambiente com rede isolada, em um shell sem opções de conexão `PG*`. O executor inicia um PostgreSQL descartável em `127.0.0.1` com porta dinâmica, verifica o diretório de dados e encerra o cluster ao final. Ele usa conexões explícitas e fixtures locais.
 
 ```powershell
 $env:RAUVOTECH_MODO_TESTE = '1'

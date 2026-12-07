@@ -2,7 +2,7 @@ import unittest
 from decimal import Decimal
 from unittest.mock import MagicMock
 
-from database import financeiro as db
+from database import compras, financeiro as db, ordens_servico, vendas
 
 
 class TestFinanceiroDatabase(unittest.TestCase):
@@ -33,6 +33,15 @@ class TestFinanceiroDatabase(unittest.TestCase):
             "THEN l.valor - h.liquidado ELSE 0",
         ):
             self.assertIn(trecho, sql)
+
+    def test_consultas_comerciais_usam_o_mesmo_historico_financeiro(self):
+        for repositorio in (compras, vendas, ordens_servico):
+            with self.subTest(repositorio=repositorio.__name__):
+                repositorio.titulos(self.conexao, 4)
+                sql, parametros = self.cursor.execute.call_args.args
+                self.assertEqual(parametros, (4,))
+                self.assertIn(db.HISTORICO, sql)
+                self.assertIn("h.liquidado, h.invalido AS inconsistente", sql)
 
     def test_bloqueio_independente_somente_no_titulo(self):
         db.bloquear(self.conexao, 4)
@@ -82,3 +91,10 @@ class TestFinanceiroDatabase(unittest.TestCase):
         self.assertIn("FROM movimentos", sql)
         self.assertEqual(sql.count("sum(movimentos.valor)"), 4)
         self.assertNotIn("sum(valor)", sql)
+
+    def test_fluxo_sem_diario_executa_apenas_a_consulta_de_totais(self):
+        total = {"anterior": Decimal("12")}
+        self.cursor.fetchall.return_value = [total]
+        self.assertEqual(db.fluxo(self.conexao, "início", "fim", com_diario=False), (total, []))
+        self.cursor.execute.assert_called_once()
+        self.assertNotIn("GROUP BY 1", self.cursor.execute.call_args.args[0])

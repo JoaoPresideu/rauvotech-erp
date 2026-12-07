@@ -29,7 +29,8 @@ class TestVendasInterface(unittest.TestCase):
         self.conferencia = vendas.Conferencia(8, self.data, ((3, "A01"),),
                                                (vendas.PosicaoSaida(4, "A01", 2, 5, 1),))
         self.enterContext(patch.object(vendas, "conferir_faturamento", return_value=self.conferencia))
-        self.enterContext(patch("services.estoque.listar_locais", return_value=[{"localizacao": "A01", "saldo": 5}]))
+        self.locais = self.enterContext(patch("services.estoque.listar_locais_em_lote",
+                                             return_value={4: [{"localizacao": "A01", "saldo": 5}]}))
         self.enterContext(patch("services.cadastros.listar", return_value=[
             {"id": 4, "nome": "Mouse", "sku": "MOU", "preco_venda": Decimal("59.90")},
         ]))
@@ -61,6 +62,7 @@ class TestVendasInterface(unittest.TestCase):
         app = self.abrir_detalhe("funcionario")
         self.assertFalse(app.radio)
         self.assertTrue(app.get("download_button"))
+        self.assertTrue(app.get("download_button")[0].proto.ignore_rerun)
         self.assertNotIn("Cancelar venda", [b.label for b in app.button])
         self.faturar.assert_not_called()
 
@@ -98,6 +100,19 @@ class TestVendasInterface(unittest.TestCase):
         self.clicar(app, "Faturar pedido")
         self.faturar.assert_called_once()
         self.assertEqual(self.faturar.call_args.args[1:], (8, self.conferencia, "NF-9", self.data.date()))
+
+    def test_faturamento_consulta_um_lote_e_preserva_seletores_por_item(self):
+        self.venda["itens"] = [self.item, dict(self.item, id=5), dict(self.item, id=6, produto_id=9)]
+        self.locais.return_value = {4: [{"localizacao": "A01", "saldo": 5}, {"localizacao": "B", "saldo": 0}], 9: []}
+        with patch("services.estoque.listar_locais") as individual:
+            app = self.abrir_detalhe("gestor")
+        self.locais.assert_called_once()
+        self.assertEqual(self.locais.call_args.args[1], [4, 4, 9])
+        individual.assert_not_called()
+        for item_id in (3, 5):
+            opcoes = app.selectbox(key=f"vendas:7:8:pedido:local:{item_id}").options
+            self.assertEqual(opcoes, ["A01 · 5 un.", "B · 0 un."])
+        self.assertEqual(app.selectbox(key="vendas:7:8:pedido:local:6").options, [])
 
     def test_confirmacao_e_cancelamento_dependem_de_submit(self):
         self.venda.update(situacao="orcamento", pedido_em=None)

@@ -123,6 +123,48 @@ def verificar_permissoes(conectar, executar_verificacao=True):
                 falha(errors.InsufficientPrivilege, tabela, app.execute, sql)
 
 
+def verificar_permissoes_usuarios(cenario):
+    diagnostico = "usuarios_verificar_permissoes.sql"
+    with cenario.conectar() as admin:
+        executar_sql(admin, diagnostico)
+        admin.execute("GRANT INSERT, UPDATE ON rauvotech.usuarios TO rauvotech_app")
+        admin.execute("GRANT UPDATE (email) ON rauvotech.usuarios TO rauvotech_app")
+        admin.execute("GRANT UPDATE (ativo) ON rauvotech.usuarios TO PUBLIC")
+        executar_sql(admin, "usuarios_permissoes_migracao_proposta.sql")
+        executar_sql(admin, diagnostico)
+
+        def verificar_concessao(instrucoes):
+            with admin.transaction():
+                for instrucao in instrucoes:
+                    admin.execute(instrucao)
+                executar_sql(admin, diagnostico)
+                raise AssertionError("A concessão indevida deveria ser rejeitada.")
+
+        falha(errors.RaiseException, "PUBLIC", verificar_concessao, (
+            "GRANT SELECT (email) ON rauvotech.usuarios TO PUBLIC",
+        ))
+        falha(errors.RaiseException, "teste_papel_usuarios", verificar_concessao, (
+            "CREATE ROLE teste_papel_usuarios",
+            "GRANT teste_papel_usuarios TO rauvotech_app WITH INHERIT FALSE, SET TRUE",
+            "GRANT UPDATE (perfil) ON rauvotech.usuarios TO teste_papel_usuarios",
+        ))
+        executar_sql(admin, diagnostico)
+
+    with cenario.conectar(aplicacao=True) as app:
+        usuario_id = cenario.usuario.id
+        for campo in ("email", "google_sub", "perfil", "ativo", "nome"):
+            falha(errors.InsufficientPrivilege, "usuarios", app.execute,
+                  f"UPDATE rauvotech.usuarios SET {campo} = {campo} WHERE id = %s", (usuario_id,))
+        falha(errors.InsufficientPrivilege, "usuarios", app.execute,
+              "INSERT INTO rauvotech.usuarios (nome, email, perfil) VALUES ('Fixture', 'fixture@example.invalid', 'gestor')")
+        falha(errors.InsufficientPrivilege, "usuarios", app.execute,
+              "DELETE FROM rauvotech.usuarios WHERE id = %s", (usuario_id,))
+        with app.transaction():
+            exigir(os.repositorio.tecnico_ativo(app, usuario_id), "O bloqueio do técnico ativo deveria funcionar.")
+            exigir(app.execute("SELECT perfil FROM rauvotech.usuarios WHERE id = %s", (usuario_id,)).fetchone()
+                   == ("gestor",), "O perfil precisa continuar disponível para a autorização.")
+
+
 def verificar_fluxo(cenario):
     usuario = cenario.usuario
     id_ = cenario.abrir()
@@ -332,6 +374,7 @@ def testar(conectar):
         executar_sql(admin, "permissions.sql")
     verificar_permissoes(conectar)
     cenario = Cenario(conectar)
+    verificar_permissoes_usuarios(cenario)
     with (patch.object(os, "transaction", cenario.vendas.transacao),
           patch.object(vendas, "transaction", cenario.vendas.transacao),
           patch.object(estoque, "transaction", cenario.vendas.transacao)):

@@ -1,7 +1,7 @@
 import unittest
 from datetime import date
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from psycopg import errors
 
@@ -146,7 +146,7 @@ class TestCompras(unittest.TestCase):
         self.repo.inserir_titulo.assert_not_called()
         self.entrada.side_effect = None
         self.repo.inserir_titulo.side_effect = errors.CheckViolation("detalhe interno")
-        with self.assertRaisesRegex(compras.CompraErro, "Consulte o histórico"):
+        with self.assertRaisesRegex(compras.CompraErro, "Consulte os pedidos e o histórico"):
             self.receber()
         self.assertIs(self.transacao.return_value.__exit__.call_args.args[0], errors.CheckViolation)
         self.repo.atualizar_recebimento.assert_not_called()
@@ -193,4 +193,16 @@ class TestCompras(unittest.TestCase):
         self.repo.cancelar.side_effect = errors.UndefinedColumn("detalhe interno")
         with self.assertRaisesRegex(compras.CompraErro, "migração de auditoria"):
             self.cancelar()
+        self.assertIs(self.transacao.return_value.__exit__.call_args.args[0], compras.CompraErro)
+
+    def test_cancelamento_recusa_historico_inconsistente_com_liquido_zero(self):
+        self.repo.movimentos.return_value = [movimento()]
+        self.repo.titulos.return_value = [{"liquidado": Decimal("0"), "inconsistente": True}]
+        with self.assertRaisesRegex(compras.CompraErro, "histórico financeiro inconsistente"):
+            self.cancelar(revisao=1)
+        self.assertEqual(self.repo.mock_calls[-2:], [
+            call.bloquear_titulos(self.conexao, 8), call.titulos(self.conexao, 8),
+        ])
+        self.estorno.assert_not_called()
+        self.repo.cancelar.assert_not_called()
         self.assertIs(self.transacao.return_value.__exit__.call_args.args[0], compras.CompraErro)

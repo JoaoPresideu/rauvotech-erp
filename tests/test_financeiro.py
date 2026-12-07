@@ -225,7 +225,10 @@ class TestFinanceiro(unittest.TestCase):
         caixa = dict(anterior=100, recebimentos_brutos=40, estornos_recebimentos=50, pagamentos_brutos=35, estornos_pagamentos=7)
         self.repo.fluxo.return_value = caixa.copy(), [dict(caixa, dia=DIA)]
         resumo = fin.resumo(self.funcionario, DIA, DIA)
+        self.transacao.assert_called_once_with()
         self.conexao.execute.assert_called_once_with("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        self.assertIs(self.repo.fluxo.call_args.args[0], self.conexao)
+        self.assertEqual(self.repo.fluxo.call_args.kwargs, {"com_diario": True})
         self.assertEqual(resumo["competencia"]["a_pagar"]["liquido"], 75)
         self.assertEqual(resumo["caixa"]["recebimentos_liquidos"], -10)
         self.assertEqual(resumo["caixa"]["pagamentos_liquidos"], 28)

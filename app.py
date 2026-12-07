@@ -1,5 +1,6 @@
 import streamlit as st
 
+from database.diagnostico import medir_execucao
 from database.usuarios import ConsultaUsuarioErro
 from modules.cadastros import mostrar_cadastros
 from modules.compras import mostrar_compras
@@ -82,10 +83,6 @@ def exigir_acesso() -> UsuarioAutorizado:
     return usuario
 
 
-usuario = exigir_acesso()
-st.session_state["usuario_atual"] = usuario
-
-
 def mostrar_pagina_cadastros():
     mostrar_cadastros(usuario)
 
@@ -110,27 +107,31 @@ def mostrar_pagina_financeiro():
     mostrar_financeiro(usuario)
 
 
-with st.sidebar:
-    st.header("RauvoTech ERP")
-    st.text(usuario.nome)
-    st.caption({
-        "administrador": "Administrador",
-        "gestor": "Gestor",
-        "funcionario": "Funcionário",
-    }[usuario.perfil])
-    oferecer_saida()
+with medir_execucao():
+    usuario = exigir_acesso()
+    st.session_state["usuario_atual"] = usuario
 
-pagina = st.navigation(
-    [
-        st.Page(mostrar_inicio, title="Início", icon=":material/home:", default=True),
-        st.Page(mostrar_pagina_cadastros, title="Cadastros", icon=":material/badge:", url_path="cadastros"),
-        st.Page(mostrar_pagina_compras, title="Compras", icon=":material/shopping_cart:", url_path="compras"),
-        st.Page(mostrar_pagina_vendas, title="Vendas", icon=":material/point_of_sale:", url_path="vendas"),
-        st.Page(mostrar_pagina_estoque, title="Estoque", icon=":material/inventory_2:", url_path="estoque"),
-        st.Page(mostrar_pagina_ordens_servico, title="Ordens de serviço",
-                icon=":material/build:", url_path="ordens-de-servico"),
-        st.Page(mostrar_pagina_financeiro, title="Financeiro",
-                icon=":material/account_balance_wallet:", url_path="financeiro"),
-    ]
-)
-pagina.run()
+    with st.sidebar:
+        st.header("RauvoTech ERP")
+        st.text(usuario.nome)
+        st.caption({
+            "administrador": "Administrador",
+            "gestor": "Gestor",
+            "funcionario": "Funcionário",
+        }[usuario.perfil])
+        oferecer_saida()
+
+    pagina = st.navigation(
+        [
+            st.Page(mostrar_inicio, title="Início", icon=":material/home:", default=True),
+            st.Page(mostrar_pagina_cadastros, title="Cadastros", icon=":material/badge:", url_path="cadastros"),
+            st.Page(mostrar_pagina_compras, title="Compras", icon=":material/shopping_cart:", url_path="compras"),
+            st.Page(mostrar_pagina_vendas, title="Vendas", icon=":material/point_of_sale:", url_path="vendas"),
+            st.Page(mostrar_pagina_estoque, title="Estoque", icon=":material/inventory_2:", url_path="estoque"),
+            st.Page(mostrar_pagina_ordens_servico, title="Ordens de serviço",
+                    icon=":material/build:", url_path="ordens-de-servico"),
+            st.Page(mostrar_pagina_financeiro, title="Financeiro",
+                    icon=":material/account_balance_wallet:", url_path="financeiro"),
+        ]
+    )
+    pagina.run()

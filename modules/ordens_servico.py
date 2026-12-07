@@ -130,7 +130,7 @@ def _detalhes(ordem, chave, gravar):
     with st.expander("Comprovante comercial"):
         st.write(_tipo_documento(ordem))
         st.caption("Documento comercial não fiscal. Os nomes são obtidos dos cadastros atuais.")
-        st.download_button("Baixar comprovante (HTML)", comprovante_html(ordem),
+        st.download_button("Baixar comprovante (HTML)", comprovante_html(ordem), on_click="ignore",
                            file_name=f"os-{ordem['id']}.html", mime="text/html", key=f"{chave}:html")
 
 
@@ -195,7 +195,7 @@ def _orcamento(usuario, ordem, chave, rascunho):
 def _conclusao(usuario, ordem, chave):
     with st.expander("Concluir OS", expanded=True):
         pecas = [i for i in ordem["itens"] if i["produto_id"] is not None]
-        posicoes = {id_: estoque.listar_locais(usuario, id_) for id_ in {i["produto_id"] for i in pecas}}
+        posicoes = estoque.listar_locais_em_lote(usuario, [item["produto_id"] for item in pecas]) if pecas else {}
         locais = {}
         for item in pecas:
             saldos = {linha["localizacao"]: linha["saldo"] for linha in posicoes[item["produto_id"]]}
@@ -309,13 +309,11 @@ def _consultar(usuario, chave, gravar):
     pagina = estado[f"{chave}:pagina"]
     linhas = os.listar(usuario, busca, situacao=situacao, inicio=inicio, fim=fim, deslocamento=25 * pagina)
     anterior, status, proxima = st.columns(3)
-    if anterior.button("Anterior", disabled=pagina == 0, key=f"{chave}:anterior"):
-        estado[f"{chave}:pagina"] -= 1
-        st.rerun()
+    anterior.button("Anterior", disabled=pagina == 0, key=f"{chave}:anterior",
+                    on_click=estado.__setitem__, args=(f"{chave}:pagina", pagina - 1))
     status.write(f"Página {pagina + 1}")
-    if proxima.button("Próxima", disabled=len(linhas) <= 25, key=f"{chave}:proxima"):
-        estado[f"{chave}:pagina"] += 1
-        st.rerun()
+    proxima.button("Próxima", disabled=len(linhas) <= 25, key=f"{chave}:proxima",
+                   on_click=estado.__setitem__, args=(f"{chave}:pagina", pagina + 1))
     if not linhas:
         st.info("Nenhuma ordem de serviço encontrada.")
         return None

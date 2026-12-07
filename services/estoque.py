@@ -63,7 +63,7 @@ def _tratar_banco():
     except (errors.IntegrityError, errors.NumericValueOutOfRange):
         raise EstoqueErro("Os dados ou vínculos da movimentação são inválidos.") from None
     except (DatabaseConnectionError, Error):
-        raise EstoqueErro("Não foi possível acessar o estoque. Consulte o histórico antes de repetir uma gravação.") from None
+        raise EstoqueErro("Não foi possível confirmar o resultado da operação. Consulte o saldo e o histórico antes de repetir.") from None
 
 
 def listar_saldos(usuario, busca="", *, criticos=False, ativos=False, limite=26, deslocamento=0):
@@ -77,6 +77,17 @@ def listar_locais(usuario, produto_id):
     _exigir(usuario)
     with _tratar_banco():
         return repositorio.listar_locais(_inteiro(produto_id, "o produto"))
+
+
+def listar_locais_em_lote(usuario, produto_ids):
+    _exigir(usuario)
+    ids = sorted({_inteiro(produto_id, "o produto") for produto_id in produto_ids})
+    locais = {produto_id: [] for produto_id in ids}
+    if ids:
+        with _tratar_banco():
+            for linha in repositorio.listar_locais_em_lote(ids):
+                locais[linha["produto_id"]].append({"localizacao": linha["localizacao"], "saldo": linha["saldo"]})
+    return locais
 
 
 def listar_historico(usuario, produto_id=None, *, limite=26, deslocamento=0):

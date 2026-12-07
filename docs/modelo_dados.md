@@ -307,3 +307,5 @@ A verificação SQL rejeita concessões a `PUBLIC` nas tabelas financeiras, em s
 - **Lucro e margem comercial.** A margem comercial depende de receitas, custos e descontos associados à venda ou ao serviço. O lucro contábil exige classificação de despesas, apropriação de custos e outros ajustes. Os relatórios do Financeiro apresentam títulos e caixa e têm escopo operacional.
 
 O fluxo representa os registros do ERP. Processamento bancário e conciliação ficam fora do módulo.
+
+Compras, Vendas e OS usam o mesmo cálculo de consistência do Financeiro para cancelar documentos. Após bloquear seus títulos na ordem estabelecida, recusam histórico inválido mesmo com liquidação líquida zero. A rejeição ocorre antes de estornar o estoque ou cancelar registros, dentro da transação comercial.
